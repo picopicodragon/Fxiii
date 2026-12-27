@@ -1,0 +1,2723 @@
+{
+  "repository": "picopicodragon/Fx_II",
+  "revision": "e1fd145a5dbba2999c407a52eef3a26d93013496",
+  "operational_revision": "338614854b6353c36264b2fc82752fd5d8e76f98",
+  "audit_revision": "acbfb6a30ce351a90929c9ae08e1c711ab77abd3",
+  "files": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "blob": "96ba4e76406964be8e4c6925233439e0cfc2bd8a",
+      "bytes": 5142
+    },
+    {
+      "path": ".gitignore",
+      "blob": "8069fd9307c676df69d46f12ac23e8104c160ffb",
+      "bytes": 139
+    },
+    {
+      "path": "README.md",
+      "blob": "f093eaea595796a388e159ac48c73f50fb9e1178",
+      "bytes": 22285
+    },
+    {
+      "path": "docs/AI_PROVIDER_REPAIR.md",
+      "blob": "77459eb319935f4c16329126f41abf359b3b5a5f",
+      "bytes": 7128
+    },
+    {
+      "path": "docs/ASTRA_LIMITED.md",
+      "blob": "0643188e59a94f59c7c47ab1338bb31c1343bc5a",
+      "bytes": 7051
+    },
+    {
+      "path": "docs/AUDIT_20261221.md",
+      "blob": "905c3645394dd18ef3f830912fec954e73108df3",
+      "bytes": 5011
+    },
+    {
+      "path": "docs/AUDIT_20261221_PM.md",
+      "blob": "6ca8303baca20a3b2afdf4781089cad502e77cf6",
+      "bytes": 5099
+    },
+    {
+      "path": "docs/AUDIT_20261222_RELATIVE_VOLUME.md",
+      "blob": "e481fdd4448e3da93fd7a1376d571e2150b1f4d6",
+      "bytes": 8618
+    },
+    {
+      "path": "docs/AUDIT_20261223_EDGE_EVIDENCE.md",
+      "blob": "0c9c031e73178934acb723ed73a79b4128d0f897",
+      "bytes": 5463
+    },
+    {
+      "path": "docs/AUDIT_20261225_DIRECTIONAL_RESEARCH.md",
+      "blob": "5ccad36c609668bdb9f90cd7cf0f15c4fa3fe735",
+      "bytes": 11469
+    },
+    {
+      "path": "docs/CHANGELOG.md",
+      "blob": "eb041eab6ff0cab560ca1a73004d9cf0f927d35f",
+      "bytes": 57681
+    },
+    {
+      "path": "docs/CME_RECOVERY.md",
+      "blob": "bc597b8494c754ab4ceb530eacdd897ad05dc996",
+      "bytes": 4566
+    },
+    {
+      "path": "docs/CURRENT_STATUS.md",
+      "blob": "d8d25bab2a622082bb470481d65520bde2fb0482",
+      "bytes": 58389
+    },
+    {
+      "path": "docs/DAY16_RECOVERY.md",
+      "blob": "f668730ed4ffaa7568f3008b732348a74e000c73",
+      "bytes": 10268
+    },
+    {
+      "path": "docs/DAY16_REMEDIATION.md",
+      "blob": "bae12925f04a31db8eac395924d80b9af81b64de",
+      "bytes": 4806
+    },
+    {
+      "path": "docs/DAY16_RESEARCH_V2.md",
+      "blob": "fb4702ca4f4a914fa9f50140f7bdb2c89d104b34",
+      "bytes": 4092
+    },
+    {
+      "path": "docs/DOT_DISCOVERY_HANDOFF.md",
+      "blob": "a148c3bf43bf2187f9c63af2a1c5fd0ce70d3784",
+      "bytes": 1321
+    },
+    {
+      "path": "docs/EDGE_STUDY.md",
+      "blob": "491cbcae4d45656d0589de12ec3d5d9fa6bd625a",
+      "bytes": 6041
+    },
+    {
+      "path": "docs/ENTRY_TIMING_RESEARCH.md",
+      "blob": "bfa9f48a67e5abad4dcf2adae01dae25a75611ca",
+      "bytes": 6621
+    },
+    {
+      "path": "docs/EXIT_RESEARCH_V2.md",
+      "blob": "7aca539494af6e776e357e909d2e3e97accd4a06",
+      "bytes": 5115
+    },
+    {
+      "path": "docs/FREQUENCY_FOCUS.md",
+      "blob": "ec8a806ffdcfc23f0f335ba951445f7e7d12142d",
+      "bytes": 2656
+    },
+    {
+      "path": "docs/FREQUENCY_RESEARCH.md",
+      "blob": "3c2ceff193269b2d406341ce8f73edaf3c9a3632",
+      "bytes": 4632
+    },
+    {
+      "path": "docs/GMAIL_HEARTBEAT.md",
+      "blob": "8a432566039a2956c53c63d6562f9870a65a4a8c",
+      "bytes": 1620
+    },
+    {
+      "path": "docs/GROQ_SDK.md",
+      "blob": "71a4c341f3b4a56285c4d54c895a7567ae39ad27",
+      "bytes": 2431
+    },
+    {
+      "path": "docs/G_FUND_NO_TIME.md",
+      "blob": "d31d12c2e26da3b4339f5696aba48b6c662c7b1d",
+      "bytes": 1917
+    },
+    {
+      "path": "docs/HANDOVER.md",
+      "blob": "c494a3705f0a1f31b1c30d15384f5cf0f0667c49",
+      "bytes": 56922
+    },
+    {
+      "path": "docs/INDEPENDENT_STRATEGIES.md",
+      "blob": "7bbb86c8d8f067200bf72b1db0ae64f77a1ca73f",
+      "bytes": 4663
+    },
+    {
+      "path": "docs/MARKET_MOOD.md",
+      "blob": "b2cefde698f016a445a257af06b3d80c8dfbb1ea",
+      "bytes": 3988
+    },
+    {
+      "path": "docs/MARKET_UNIVERSE.md",
+      "blob": "0fa61363615571f7108b596514147406249a4582",
+      "bytes": 9885
+    },
+    {
+      "path": "docs/MESH_RESEARCH.md",
+      "blob": "2eea4b312e1e35adf1cadd996b5f986745537349",
+      "bytes": 9934
+    },
+    {
+      "path": "docs/MULTISCALE_PULLBACK.md",
+      "blob": "a30b9be959c9cac60f877da404d4661d9d47a4cb",
+      "bytes": 6030
+    },
+    {
+      "path": "docs/NEW_CHAT_HANDOVER.md",
+      "blob": "7147dab97bb156d517835130bfd04eb3b43c04c4",
+      "bytes": 43697
+    },
+    {
+      "path": "docs/NEXTGEN_GRAPH_UI.md",
+      "blob": "ce1031b4c74fbc389b8e3a2e486eeb2e1a1abf86",
+      "bytes": 1641
+    },
+    {
+      "path": "docs/OPENAI_RECOVERY.md",
+      "blob": "489cf84d633a7ee25c6a19c3e7f3f6a84022d7f8",
+      "bytes": 2583
+    },
+    {
+      "path": "docs/OPENROUTER_RESILIENCE.md",
+      "blob": "b709f226f011ff378c82106cb3041d09743f5c95",
+      "bytes": 3142
+    },
+    {
+      "path": "docs/OPPORTUNITY_REGIME_RESEARCH.md",
+      "blob": "84334acfbc945539439bb76d9fd65298e0c28dd4",
+      "bytes": 6321
+    },
+    {
+      "path": "docs/PAID_HOLIDAY_POLICY.md",
+      "blob": "1b0f10d01dec86203cfd3edc554491e13c16a5ec",
+      "bytes": 6280
+    },
+    {
+      "path": "docs/PULLBACK_AI_ANCHOR.md",
+      "blob": "37e7cbb610f31be511983aede72b2e402a7339ad",
+      "bytes": 3183
+    },
+    {
+      "path": "docs/PULLBACK_RISK_COMPARISON.md",
+      "blob": "d708bce387194462394f674e7fd0d66f1fa6f72c",
+      "bytes": 3576
+    },
+    {
+      "path": "docs/PULLBACK_ROLE_MATRIX.md",
+      "blob": "db64d9c6dcaacbd598aabe3c88dd7b9dccf2dc56",
+      "bytes": 3207
+    },
+    {
+      "path": "docs/RESEARCH_GUARD.md",
+      "blob": "b51625c645bd101e6385abb02d6788196313d67a",
+      "bytes": 8018
+    },
+    {
+      "path": "docs/RESEARCH_INTEGRITY.md",
+      "blob": "1a718a1d0bc1987d77a0307dcda20371f91b6ba6",
+      "bytes": 6136
+    },
+    {
+      "path": "docs/RESEARCH_LIFECYCLE.md",
+      "blob": "46089b946aeef0b94b2140dfc7088379da53c1b6",
+      "bytes": 4029
+    },
+    {
+      "path": "docs/ROADMAP.md",
+      "blob": "d99d76a872dbe8a1376bada695b78715889d230b",
+      "bytes": 44872
+    },
+    {
+      "path": "docs/RRL_RESEARCH.md",
+      "blob": "ab9ea278c39fe11c55480f530c4300d98e0635d2",
+      "bytes": 8264
+    },
+    {
+      "path": "docs/SERVICE_HEALTH.md",
+      "blob": "724a354d37025230303f562533924a2ddb069b2a",
+      "bytes": 2732
+    },
+    {
+      "path": "docs/SHARED_PAID_BUDGET.md",
+      "blob": "8be2bc279dac2ab1800489dea55a6cba51bb387d",
+      "bytes": 1717
+    },
+    {
+      "path": "docs/SPECIFICATION.md",
+      "blob": "7b39831c00d4c60955ae95d1c87895031c305d3e",
+      "bytes": 78864
+    },
+    {
+      "path": "docs/STRATEGY_RANKINGS.md",
+      "blob": "c50939027e5263222f64131d10309263c7fe7609",
+      "bytes": 8440
+    },
+    {
+      "path": "docs/STRUCTURED_RESPONSE.md",
+      "blob": "1288a7301bc6c816f872a654ea2f0115621956ce",
+      "bytes": 4317
+    },
+    {
+      "path": "docs/UI_WORKSPACE.md",
+      "blob": "3321dda54b8b305758b3ae48865eaa8d8b5a6ba8",
+      "bytes": 6011
+    },
+    {
+      "path": "docs/UNIFIED_PORTFOLIO.md",
+      "blob": "cc00ebcf153ec45ecef63c446aacacca9151a060",
+      "bytes": 6958
+    },
+    {
+      "path": "docs/UNIFIED_RESEARCH.md",
+      "blob": "aae79f64e3fd0e9e95fd2782cf4d6f5842158b6b",
+      "bytes": 5787
+    },
+    {
+      "path": "docs/VALIDATION_HISTORY.md",
+      "blob": "41836f46faa24ade52a9efe05a4fab0372ee1bd1",
+      "bytes": 65163
+    },
+    {
+      "path": "docs/VOLUME_RESEARCH.md",
+      "blob": "d28c0fb3dadf96a81336a3866bf5822d701ccf1d",
+      "bytes": 5645
+    },
+    {
+      "path": "docs/ai-disagreement-research.md",
+      "blob": "61f948cf1899062ec030aa92afa05294a87127b5",
+      "bytes": 18005
+    },
+    {
+      "path": "docs/ai-quality-phase2.md",
+      "blob": "cd588b0bdf5ff848172511ae1976190a0d37eaa2",
+      "bytes": 1999
+    },
+    {
+      "path": "docs/autonomous-research-lab.md",
+      "blob": "c21cb6d08635dcb0a06f7bd1351f00993c80b088",
+      "bytes": 6003
+    },
+    {
+      "path": "docs/chart-timeline.md",
+      "blob": "da8d6cb33f1fdd304c150b741f29979283e56a51",
+      "bytes": 11753
+    },
+    {
+      "path": "docs/day13-completion.md",
+      "blob": "1397fe1f0e7b3bce0671c1def8209a7eda438b5f",
+      "bytes": 1340
+    },
+    {
+      "path": "docs/day13-extension.md",
+      "blob": "03bba7d0a8653573a1cc82c3ce55463951fa7d00",
+      "bytes": 1624
+    },
+    {
+      "path": "docs/day13-research-upgrade.md",
+      "blob": "1b8e7166d5acd4d6a34de49799e8c12542bf65c5",
+      "bytes": 2296
+    },
+    {
+      "path": "docs/dot-research/DFX-001-calendar-exceptions-2025.md",
+      "blob": "c6d646a12dca0c2db9a9f7617c5dea0b2c5aca9f",
+      "bytes": 1713
+    },
+    {
+      "path": "docs/dot-research/DFX-001-calendar-feasibility-2026-12-18.md",
+      "blob": "b508e1ac11657848c031436378407d537a3c3dff",
+      "bytes": 2081
+    },
+    {
+      "path": "docs/dot-research/DFX-001-historical-controls-2026-12-19.md",
+      "blob": "2986ed7d994f9d67b725c222b3b16de21b701bb6",
+      "bytes": 3472
+    },
+    {
+      "path": "docs/dot-research/DFX-001-treasury-auction-release.md",
+      "blob": "7bc08c3b8a551c05a43c2e0a065051452bda57de",
+      "bytes": 8800
+    },
+    {
+      "path": "docs/dot-research/DFX-001-two-year-controls-2026-12-20.md",
+      "blob": "f8d86b83af47a31c74d97c777a19b53c8fa53630",
+      "bytes": 3704
+    },
+    {
+      "path": "docs/dot-research/JPY-intervention-retrospective-falsification-2026-12-21.md",
+      "blob": "7f27b9937cd14eded95e0c359f3c79c707eab124",
+      "bytes": 4107
+    },
+    {
+      "path": "docs/dot-research/OPTION-EXPIRY-RELEASE-data-preflight-2026-12-20.md",
+      "blob": "8aaefac4a32c5e54dce593b20d0c6641d3e7469d",
+      "bytes": 6291
+    },
+    {
+      "path": "docs/free-ai-research.md",
+      "blob": "4d2af70284ab91a26514308ccd935ff1db322942",
+      "bytes": 5611
+    },
+    {
+      "path": "docs/interim-audit-20261209.md",
+      "blob": "3b2c25b8b54d05ed08d27a36a43bd567b1a9d02b",
+      "bytes": 2519
+    },
+    {
+      "path": "docs/nextgen-models.md",
+      "blob": "f9e785e5b6697c5f3eb1092b97fafb903b0b76cc",
+      "bytes": 7204
+    },
+    {
+      "path": "docs/nextgen-research.md",
+      "blob": "3393b9a51d9c3073e75dc06697e0ba4a45267e64",
+      "bytes": 11710
+    },
+    {
+      "path": "docs/notification-policy.md",
+      "blob": "7843ba56dca6f09f0562ef9141ea3cb263012d37",
+      "bytes": 6245
+    },
+    {
+      "path": "docs/official-swap-audit.md",
+      "blob": "bfae2a277e06ab8c24163460b8f977a25761bbc3",
+      "bytes": 10749
+    },
+    {
+      "path": "docs/polymarket.md",
+      "blob": "a9233e6fbc4589d9305a255be871a5ebfaa479b5",
+      "bytes": 3352
+    },
+    {
+      "path": "docs/strategy-research.md",
+      "blob": "a40594bd099482fb00a34f7bd7f787f4c7437053",
+      "bytes": 21800
+    },
+    {
+      "path": "docs/v0.2.0.md",
+      "blob": "94e654040bf36535a529bc74d0fff0411708841f",
+      "bytes": 4843
+    },
+    {
+      "path": "docs/v0.3.0.md",
+      "blob": "8d170d28f87989754b5328d64d23f6b7f249b5f8",
+      "bytes": 9613
+    },
+    {
+      "path": "docs/v0.4.0.md",
+      "blob": "56275ddd4a7db126e058c37f68e4cea40f63783f",
+      "bytes": 9038
+    },
+    {
+      "path": "fxii/__init__.py",
+      "blob": "ae3a6bc5a03d2fbe87a9562e564e524d98e1a8f4",
+      "bytes": 72
+    },
+    {
+      "path": "fxii/__main__.py",
+      "blob": "f78edc38ccc7c0d5856f427dc575e4e342460503",
+      "bytes": 2140
+    },
+    {
+      "path": "fxii/ai.py",
+      "blob": "56cf8aa10b342b123846ad3e88a1f82ad0797e24",
+      "bytes": 12724
+    },
+    {
+      "path": "fxii/ai_multiprovider.py",
+      "blob": "2f6d2aa28a1a94ff469c6a7a7551cb24a1b44c6b",
+      "bytes": 59740
+    },
+    {
+      "path": "fxii/ai_quality.py",
+      "blob": "a8b6b58b13ac0768bd887188fdd763bedbadaf68",
+      "bytes": 21274
+    },
+    {
+      "path": "fxii/ai_quality_review.py",
+      "blob": "35edea9d802dba117d0199ec9a014a5254abab15",
+      "bytes": 7059
+    },
+    {
+      "path": "fxii/astra_research.py",
+      "blob": "e024356ae256016ea5817e256ed8fa5bb1bb777f",
+      "bytes": 26912
+    },
+    {
+      "path": "fxii/audit_focus.py",
+      "blob": "3081f6a8548483d1968c824c1642df3265a37ef5",
+      "bytes": 2203
+    },
+    {
+      "path": "fxii/audit_reconciliation.py",
+      "blob": "9169a69c13ab3be97b9cbc2fd84d266f72f78038",
+      "bytes": 2588
+    },
+    {
+      "path": "fxii/bridge.py",
+      "blob": "18e86c154c794aa1234c05d149f26e0e1b79fef6",
+      "bytes": 7296
+    },
+    {
+      "path": "fxii/broker_evidence.py",
+      "blob": "9c7fa1e85477b8adc8bd7531af96f878630b5696",
+      "bytes": 8375
+    },
+    {
+      "path": "fxii/budget.py",
+      "blob": "8306f2e7d8a255e3e42dba5b5a5f27f0499293f2",
+      "bytes": 9594
+    },
+    {
+      "path": "fxii/candle_freshness.py",
+      "blob": "d6ca322ce4f74abefd13ebf8559d6dd020962b72",
+      "bytes": 2097
+    },
+    {
+      "path": "fxii/cme_datamine.py",
+      "blob": "a44f0311bc47f1e1aa0214ebabe232d28bc19c7f",
+      "bytes": 5578
+    },
+    {
+      "path": "fxii/comparison.py",
+      "blob": "7e11c23775d03dc7d8054ee8e04b29edfe43a179",
+      "bytes": 8423
+    },
+    {
+      "path": "fxii/comparison_runtime.py",
+      "blob": "afa69be520c66ddcfbb895e140479f5315c56a23",
+      "bytes": 3640
+    },
+    {
+      "path": "fxii/config.py",
+      "blob": "76d696845b509bcb65f4e7f3d8063488a1658423",
+      "bytes": 6262
+    },
+    {
+      "path": "fxii/core_cost_evidence.py",
+      "blob": "ad81b7f7a904ea2ab19c176886b5ad18cbd609f9",
+      "bytes": 974
+    },
+    {
+      "path": "fxii/day13_extended.py",
+      "blob": "96c428b656bbbca27592dc095b06349e686ad388",
+      "bytes": 11020
+    },
+    {
+      "path": "fxii/day13_monitor.py",
+      "blob": "7d1ea83f96d74aa96d63b372e21ca5fe38559479",
+      "bytes": 1149
+    },
+    {
+      "path": "fxii/day13_research.py",
+      "blob": "b2a2d45a6343a9cdd327b023960af8628a4da0b0",
+      "bytes": 4430
+    },
+    {
+      "path": "fxii/day16_recovery.py",
+      "blob": "6a4116edda146151094bedbf227ebda2756843e2",
+      "bytes": 8715
+    },
+    {
+      "path": "fxii/day16_research.py",
+      "blob": "7be58de0b4ea44b4673113a8e69aca41427d20d6",
+      "bytes": 5514
+    },
+    {
+      "path": "fxii/demo_auto.py",
+      "blob": "fe8801e030948b8b77e4a5afb9b1a23ab2b6e77c",
+      "bytes": 14368
+    },
+    {
+      "path": "fxii/demo_rank.py",
+      "blob": "365fa9483f8851db88084d6c7cf90c1b8f560e65",
+      "bytes": 2963
+    },
+    {
+      "path": "fxii/demo_review.py",
+      "blob": "68b7c070bfd22ddaf02be4f13eb5e2f27ac42e70",
+      "bytes": 5413
+    },
+    {
+      "path": "fxii/demo_settlement_capture.py",
+      "blob": "0d1d4928d59ce687edfc085e06ebf7cfbb42e639",
+      "bytes": 6549
+    },
+    {
+      "path": "fxii/demo_transport.py",
+      "blob": "13f35560b494b1fe7f163010bf3954cdddef735e",
+      "bytes": 11868
+    },
+    {
+      "path": "fxii/directional_validation.py",
+      "blob": "8c38f9024b681a045ba6276034c159c18257e40d",
+      "bytes": 11798
+    },
+    {
+      "path": "fxii/disagreement_research.py",
+      "blob": "feaf3922d0a456fbdb273fc869151418814536a1",
+      "bytes": 26201
+    },
+    {
+      "path": "fxii/dispatch_envelope.py",
+      "blob": "296e3c013c1c0a69ec9356850f674c06d95dc2f1",
+      "bytes": 2886
+    },
+    {
+      "path": "fxii/economic_calendar.py",
+      "blob": "9a6cf1e7463a544a720d6d8cb076b1c579238290",
+      "bytes": 8406
+    },
+    {
+      "path": "fxii/edge_evidence.py",
+      "blob": "7606e51070b1beb468d3d54c596ecafe595ec944",
+      "bytes": 10314
+    },
+    {
+      "path": "fxii/edge_signals.py",
+      "blob": "60aa3bc0b3872b08882acd8e1e83c956bf3168be",
+      "bytes": 9872
+    },
+    {
+      "path": "fxii/edge_study.py",
+      "blob": "5cfeaca7a3b615367a8973b391d18090a818b78b",
+      "bytes": 23192
+    },
+    {
+      "path": "fxii/engine.py",
+      "blob": "9cb64376fbacfd52fd2d9fa3f3e2a1b2c829d711",
+      "bytes": 19089
+    },
+    {
+      "path": "fxii/entry_timing.py",
+      "blob": "3c1f4a61e61269cac12e138824a6437ddb7940bf",
+      "bytes": 25869
+    },
+    {
+      "path": "fxii/execution_journal.py",
+      "blob": "140b96cb3e612b82c1a68d814582601a62d24db0",
+      "bytes": 4115
+    },
+    {
+      "path": "fxii/execution_plan.py",
+      "blob": "72161ce7d06d471527d90d35588c00933fbb3a95",
+      "bytes": 6520
+    },
+    {
+      "path": "fxii/exit_research_v2.py",
+      "blob": "7962b8f9ce9a8b1c317f0b597c7293c8b5ab7ee9",
+      "bytes": 22179
+    },
+    {
+      "path": "fxii/free_ai_evaluation.py",
+      "blob": "92d2f99f962b288c8447289d9c3ccccea6f16877",
+      "bytes": 11084
+    },
+    {
+      "path": "fxii/frequency_focus.py",
+      "blob": "e693a94a62ce4e8855dff7a7e75b761aa87c1205",
+      "bytes": 8756
+    },
+    {
+      "path": "fxii/frequency_research.py",
+      "blob": "5ea03310d89b56ec22bc7d166918e336587cf26e",
+      "bytes": 29163
+    },
+    {
+      "path": "fxii/fundamental.py",
+      "blob": "92f40f2bb2e2bee734365b7f6693c7bf910b5398",
+      "bytes": 4435
+    },
+    {
+      "path": "fxii/gmail_heartbeat.py",
+      "blob": "ba5e3bd46794c57b8a861ce262edc37470e9ff5a",
+      "bytes": 3766
+    },
+    {
+      "path": "fxii/gmail_notify.py",
+      "blob": "21024fc18dec45082944292097680a0a9f5a094f",
+      "bytes": 7716
+    },
+    {
+      "path": "fxii/groq_sdk.py",
+      "blob": "4ff6c215a1ee2b855811af26398c1abeaea1ab48",
+      "bytes": 2166
+    },
+    {
+      "path": "fxii/independent_strategies.py",
+      "blob": "74c85a88a5f5e2e7b9e4064471e01ea7b65bb29e",
+      "bytes": 22409
+    },
+    {
+      "path": "fxii/indicators.py",
+      "blob": "ce50162efbb21256bd791c102be1e09ccd96e716",
+      "bytes": 1654
+    },
+    {
+      "path": "fxii/interim_audit.py",
+      "blob": "ae312e09786602d243b36625632b317214e25a82",
+      "bytes": 5650
+    },
+    {
+      "path": "fxii/line_notify.py",
+      "blob": "c097fff3e623c193681ccd8b0605a238c0f8e375",
+      "bytes": 20078
+    },
+    {
+      "path": "fxii/local_model_quality.py",
+      "blob": "0070c5f9d529d4303b3406e3f7d28e923a7626d7",
+      "bytes": 6856
+    },
+    {
+      "path": "fxii/mail_details.py",
+      "blob": "47413f80b8fa112f5ebc0787281a2051d59d3675",
+      "bytes": 14379
+    },
+    {
+      "path": "fxii/manual_swap.py",
+      "blob": "cd9bf98cc4d92c418fe17bb445434697be4e45d3",
+      "bytes": 10966
+    },
+    {
+      "path": "fxii/market.py",
+      "blob": "82fdc6b59361334d3f5ef43912b5fb00381bb5a3",
+      "bytes": 3262
+    },
+    {
+      "path": "fxii/market_mood.py",
+      "blob": "e5e6697de944da5f83243a64579f22f63bacbaa5",
+      "bytes": 11638
+    },
+    {
+      "path": "fxii/market_universe.py",
+      "blob": "d3b836d1c7154571dacd4e61ccd1fa824c558f31",
+      "bytes": 33388
+    },
+    {
+      "path": "fxii/mesh_research.py",
+      "blob": "b1f895238f9c06f8f35f28490a112ea0addfca2f",
+      "bytes": 54940
+    },
+    {
+      "path": "fxii/mesh_validation.py",
+      "blob": "a797acfb1f6697dc23f56462003272ba8d9c11dc",
+      "bytes": 21265
+    },
+    {
+      "path": "fxii/monitor.py",
+      "blob": "b293fe949ec69541e45cd13b9178b9e25dc3256a",
+      "bytes": 5224
+    },
+    {
+      "path": "fxii/multi_ai.py",
+      "blob": "1c685d9e777b2613ad18a3bac88369a699b502fa",
+      "bytes": 7073
+    },
+    {
+      "path": "fxii/multi_engine.py",
+      "blob": "044c7779290a0067fad5676411daccec0cf9f6f3",
+      "bytes": 21993
+    },
+    {
+      "path": "fxii/multiscale_pullback.py",
+      "blob": "8ed2a9af0b0f50db28bf3db13608d56bea27effa",
+      "bytes": 24937
+    },
+    {
+      "path": "fxii/network_health.py",
+      "blob": "5f314a5fc3a7ff87e8ec7075c94b2c952806778c",
+      "bytes": 517
+    },
+    {
+      "path": "fxii/new_mechanisms.py",
+      "blob": "f331669accbce1a1f064a81a31f4edf02a265a7a",
+      "bytes": 4074
+    },
+    {
+      "path": "fxii/news.py",
+      "blob": "05294608f5aec88142ad9a9f224cb68f312a6caf",
+      "bytes": 6215
+    },
+    {
+      "path": "fxii/news_relevance.py",
+      "blob": "7ce288e1c49870da3e7a80d3144673cef70bd834",
+      "bytes": 976
+    },
+    {
+      "path": "fxii/next_policy.py",
+      "blob": "011489f3e7764616047da2d7af6eb78a58451103",
+      "bytes": 952
+    },
+    {
+      "path": "fxii/nextgen_ai.py",
+      "blob": "45bdf84dc18f9b512a8312e9a8968a9a4cf71b23",
+      "bytes": 16589
+    },
+    {
+      "path": "fxii/nextgen_cache.py",
+      "blob": "2ef6bd527cae8db621f03598fe399ad087bca082",
+      "bytes": 8040
+    },
+    {
+      "path": "fxii/nextgen_models.py",
+      "blob": "1fe63b2a640bb9080b5857dbb9488fa46c3c5475",
+      "bytes": 21245
+    },
+    {
+      "path": "fxii/nextgen_research.py",
+      "blob": "2fd729f2d3b5f8e8d6e27a31945ba9a97597f4c7",
+      "bytes": 45363
+    },
+    {
+      "path": "fxii/notification_environment.py",
+      "blob": "68b2ea02e70db254b14345559ead53bbd3786a4e",
+      "bytes": 2166
+    },
+    {
+      "path": "fxii/notification_policy.py",
+      "blob": "a69c4c9c10333a49baae817dde72c91a6c851b38",
+      "bytes": 9796
+    },
+    {
+      "path": "fxii/official_swap.py",
+      "blob": "8ae69cfc70d5be0a643e2fa15f11980ff599778d",
+      "bytes": 8349
+    },
+    {
+      "path": "fxii/openai_health.py",
+      "blob": "1c0664b714d7b6adadb2b34dd0665ca575e2c6ea",
+      "bytes": 5598
+    },
+    {
+      "path": "fxii/opportunity_research.py",
+      "blob": "0b3370a74611d520dea2c5f4ba4f164c2dad1dd7",
+      "bytes": 33714
+    },
+    {
+      "path": "fxii/paid_pause.py",
+      "blob": "2d5ee287f1f134a8565ae5e6a7850a0e849cdaee",
+      "bytes": 5090
+    },
+    {
+      "path": "fxii/pair_history.py",
+      "blob": "05d39d69083e5c490cd90b2bbbe98494d1a23c15",
+      "bytes": 1964
+    },
+    {
+      "path": "fxii/paper_broker.py",
+      "blob": "857de560e2f7d385ec5e944e0d9bae77b6bd8694",
+      "bytes": 4556
+    },
+    {
+      "path": "fxii/paper_runtime.py",
+      "blob": "c1c9205e9c75b18f1dcb55fcf10b04987d8fd183",
+      "bytes": 5083
+    },
+    {
+      "path": "fxii/participation.py",
+      "blob": "2a13bae8a7bbe0270c5d9183ebf874c45e49055e",
+      "bytes": 6032
+    },
+    {
+      "path": "fxii/participation_background.py",
+      "blob": "ec1d70f9fc5788e17411ab3f841a6ec2a3a0e8b9",
+      "bytes": 533
+    },
+    {
+      "path": "fxii/participation_collect.py",
+      "blob": "278b1831f2b1a1499821e2915571464f59d3437b",
+      "bytes": 12234
+    },
+    {
+      "path": "fxii/polymarket.py",
+      "blob": "ecb42f8360f0b741bc835f4294309d0315e8e82d",
+      "bytes": 25025
+    },
+    {
+      "path": "fxii/polymarket_collect.py",
+      "blob": "2ae4188f3f514d730b32b6950ec03718c1739b5a",
+      "bytes": 624
+    },
+    {
+      "path": "fxii/portfolio.py",
+      "blob": "00cb5473fb97d2b743d40a08c471b09b02f7e2dc",
+      "bytes": 9224
+    },
+    {
+      "path": "fxii/position_safe_deploy.py",
+      "blob": "c36dad604c5bd6f1333ffdc17944b42423d0b7f6",
+      "bytes": 6962
+    },
+    {
+      "path": "fxii/preopen.py",
+      "blob": "f3ab3e3f77f57b20f27d439894c4f53d7509bdef",
+      "bytes": 4159
+    },
+    {
+      "path": "fxii/presentation.py",
+      "blob": "6428f13e82283aef872ebaf657c72114e1e93cde",
+      "bytes": 1395
+    },
+    {
+      "path": "fxii/profit_trailing.py",
+      "blob": "149bff0476641a63d1d2baef60a82d3efb6e4866",
+      "bytes": 14508
+    },
+    {
+      "path": "fxii/pullback_ai_anchor.py",
+      "blob": "416c2061f39dd6875e8f6c320c2075890d976586",
+      "bytes": 12006
+    },
+    {
+      "path": "fxii/pullback_risk_comparison.py",
+      "blob": "3fc0897e994883aaa80aae1775b22fb2bd198bd9",
+      "bytes": 10623
+    },
+    {
+      "path": "fxii/pullback_role_matrix.py",
+      "blob": "95c6a1125b87d7031ea82799b32aa6760becbe15",
+      "bytes": 5016
+    },
+    {
+      "path": "fxii/pullback_strategy.py",
+      "blob": "492f9864d0870d95009e8603d0292a90582163a3",
+      "bytes": 7797
+    },
+    {
+      "path": "fxii/quality_comparison.py",
+      "blob": "e09a4bb3224f2c868b1e3cd5395a94298b9ceacc",
+      "bytes": 7234
+    },
+    {
+      "path": "fxii/quality_features.py",
+      "blob": "ff90712104ef5dc5399158c5ceb5685214ef9f3f",
+      "bytes": 3629
+    },
+    {
+      "path": "fxii/quality_phase2.py",
+      "blob": "285dd82a63066996f25b10a0feca3a142d24367c",
+      "bytes": 3396
+    },
+    {
+      "path": "fxii/relative_volume.py",
+      "blob": "f43d9ea962bc0ed5ab3da10cde3fc0638fa04726",
+      "bytes": 23082
+    },
+    {
+      "path": "fxii/requote_review.py",
+      "blob": "a229e04e70286011c0634ccfcf9eb849b13970db",
+      "bytes": 6108
+    },
+    {
+      "path": "fxii/research_completion.py",
+      "blob": "5ece4b0d7283535a443a84c3acbc3b33aa604c5e",
+      "bytes": 4220
+    },
+    {
+      "path": "fxii/research_completion_v2.py",
+      "blob": "cb44e8322a1f0a5c500bbe73bf489abe53372d0d",
+      "bytes": 17846
+    },
+    {
+      "path": "fxii/research_continuity.py",
+      "blob": "9f547abafaa3e25be5d1708045caa3f10911e767",
+      "bytes": 2380
+    },
+    {
+      "path": "fxii/research_evidence.py",
+      "blob": "3f08a0fda3b1b17e3dddb4502ba8617e2ebbe19f",
+      "bytes": 8039
+    },
+    {
+      "path": "fxii/research_exam.py",
+      "blob": "10f4b725c559a369a1839d9bf779e10394caf041",
+      "bytes": 9672
+    },
+    {
+      "path": "fxii/research_exam_extended.py",
+      "blob": "603248ccbe342de8cfd6fee1eeb5a5b344fab63f",
+      "bytes": 13385
+    },
+    {
+      "path": "fxii/research_export.py",
+      "blob": "0251c38f9ac6ff1e229b47faad68c8f202906264",
+      "bytes": 922
+    },
+    {
+      "path": "fxii/research_guard.py",
+      "blob": "201e27c58e40874a9bbfd94c25d6557b83556414",
+      "bytes": 13744
+    },
+    {
+      "path": "fxii/research_history.py",
+      "blob": "d1530835d7dcdba9a43e1686bced64ebc508d8ea",
+      "bytes": 4876
+    },
+    {
+      "path": "fxii/research_integrity.py",
+      "blob": "028b8b47a32a6143633b58d1e95332f3cd13fe50",
+      "bytes": 13958
+    },
+    {
+      "path": "fxii/research_lab.py",
+      "blob": "b0ad2f3a2c478cc80dc36016402d9c1ce9cb50bc",
+      "bytes": 27322
+    },
+    {
+      "path": "fxii/research_lifecycle.py",
+      "blob": "3d3b0d408bd008bf2ce153d63a97992908c41add",
+      "bytes": 6678
+    },
+    {
+      "path": "fxii/research_quotes.py",
+      "blob": "c38bea79d5d8f8986d491c6ea27245f60f746f9b",
+      "bytes": 1333
+    },
+    {
+      "path": "fxii/research_toolchain.py",
+      "blob": "896315e81cc8c57363269925a92e0b30dbf49cf8",
+      "bytes": 4968
+    },
+    {
+      "path": "fxii/research_v5.py",
+      "blob": "40d22f5d463d833368161838b8d89a60dbb2bfb4",
+      "bytes": 14078
+    },
+    {
+      "path": "fxii/resources.py",
+      "blob": "26a85ecda1833fa8db088c27de9240792d791b9c",
+      "bytes": 3045
+    },
+    {
+      "path": "fxii/risk.py",
+      "blob": "7248d0d170f61fc8c78687208ba1645a733b19a8",
+      "bytes": 3554
+    },
+    {
+      "path": "fxii/risk_experiment.py",
+      "blob": "2329c19717622a3439ee5070e26afdcfc51f7466",
+      "bytes": 13887
+    },
+    {
+      "path": "fxii/rollover_report.py",
+      "blob": "edd7f4fef1fa41241e4a1906d74b7c0a8e9aa1b3",
+      "bytes": 6948
+    },
+    {
+      "path": "fxii/rollover_strategy.py",
+      "blob": "46f7e4a2d1857f0edbfc23e724700a660fb82488",
+      "bytes": 2253
+    },
+    {
+      "path": "fxii/rrl_research.py",
+      "blob": "a26ebcc5a307bbb526c0ac1d1bd53eee54ca3d00",
+      "bytes": 20172
+    },
+    {
+      "path": "fxii/service_health.py",
+      "blob": "c8d830c2f0b8d8cf2da5c710583446ecdaeba9e1",
+      "bytes": 24956
+    },
+    {
+      "path": "fxii/settlement_audit.py",
+      "blob": "552016cffefd32c87288208924bb42d6f679539a",
+      "bytes": 7983
+    },
+    {
+      "path": "fxii/shadow_risk.py",
+      "blob": "b101b32b9a7b794b5b9246762cd9fd4d9d00927b",
+      "bytes": 5772
+    },
+    {
+      "path": "fxii/short_bar_archive.py",
+      "blob": "a72ba6a7dfab7a1a6e121a6970d1c5091760b4c1",
+      "bytes": 2372
+    },
+    {
+      "path": "fxii/static/app.js",
+      "blob": "b83e158f38ea872a88bb702842a29a8bad4a5935",
+      "bytes": 49049
+    },
+    {
+      "path": "fxii/static/index.html",
+      "blob": "fa2c50d8cc314458ff216ecef7b1ed55c79ed157",
+      "bytes": 107505
+    },
+    {
+      "path": "fxii/static/market-universe.js",
+      "blob": "a0401994dea0c6a76e8c4529b3e85640a7e3ec6e",
+      "bytes": 12572
+    },
+    {
+      "path": "fxii/static/mesh-research.js",
+      "blob": "a430ac3fdcd50cf293aaafcdd57f5b8babad27b3",
+      "bytes": 30541
+    },
+    {
+      "path": "fxii/static/mesh.css",
+      "blob": "0ebec1266af9f6c9b9f16d8d95e152a316730abf",
+      "bytes": 5385
+    },
+    {
+      "path": "fxii/static/multi-ai.js",
+      "blob": "d20a75bcbd463486ece7835e98cb7e6094d41886",
+      "bytes": 8541
+    },
+    {
+      "path": "fxii/static/nextgen-graphs.js",
+      "blob": "4b3944a69ffe66b9ffde78afb387b8ce47ae8fa0",
+      "bytes": 8398
+    },
+    {
+      "path": "fxii/static/nextgen.js",
+      "blob": "c44916328cf6476187bb2fe6fdf7c93b998a5c00",
+      "bytes": 37048
+    },
+    {
+      "path": "fxii/static/research.js",
+      "blob": "aeb3ce4963a3eeceaf0f524b536a2ba2e431699a",
+      "bytes": 47497
+    },
+    {
+      "path": "fxii/static/service-health.js",
+      "blob": "94211293baadc3a50da266abca330f1a44001298",
+      "bytes": 4287
+    },
+    {
+      "path": "fxii/static/strategy-history.js",
+      "blob": "06742343f6c2897df33c9af1c4bc07ec173d9783",
+      "bytes": 13740
+    },
+    {
+      "path": "fxii/static/strategy-rankings.js",
+      "blob": "1c622eef068b689062ca6b34ce247c05c65f7750",
+      "bytes": 16640
+    },
+    {
+      "path": "fxii/static/style.css",
+      "blob": "3e9eee807088fa15d5c0adda3404076a6903c1fa",
+      "bytes": 17302
+    },
+    {
+      "path": "fxii/static/universe-live.js",
+      "blob": "0afe4fd7da5f9fcfae894f7a73beecb822651c08",
+      "bytes": 6111
+    },
+    {
+      "path": "fxii/static/workspace.css",
+      "blob": "1b6a235758b4978f5db48c8dc734ef76114581d4",
+      "bytes": 19584
+    },
+    {
+      "path": "fxii/static/workspace.js",
+      "blob": "dfd9099f7556b0d690f208437c50835120d14522",
+      "bytes": 11411
+    },
+    {
+      "path": "fxii/store.py",
+      "blob": "f3fd589d29a97d77aead0b4dfeea8c2c32a9581a",
+      "bytes": 30800
+    },
+    {
+      "path": "fxii/strategy_external.py",
+      "blob": "42724f25a740606f9a83e11d740da84fa197c32b",
+      "bytes": 5891
+    },
+    {
+      "path": "fxii/strategy_history.py",
+      "blob": "164b111d838032632dfd787f119ab2e66c7e68a0",
+      "bytes": 6229
+    },
+    {
+      "path": "fxii/strategy_rankings.py",
+      "blob": "c1a7651baaadf0ce38f8eb05ffc0db252056486a",
+      "bytes": 41010
+    },
+    {
+      "path": "fxii/strategy_research.py",
+      "blob": "c435dd41e37ea33eb919989a6a769ff29be271c0",
+      "bytes": 52469
+    },
+    {
+      "path": "fxii/trade_history.py",
+      "blob": "fbe813629ffeb86698fb07f7f8de1ff8ff5599b1",
+      "bytes": 4902
+    },
+    {
+      "path": "fxii/twelve_data_collector.py",
+      "blob": "3c4ee3c0964b705126500e99ec6a826ff8d212d7",
+      "bytes": 7564
+    },
+    {
+      "path": "fxii/unified_lineage.py",
+      "blob": "ee7cc6d4dcbf6c67cc8e5c0d8c7059caffcd7470",
+      "bytes": 2995
+    },
+    {
+      "path": "fxii/unified_portfolio.py",
+      "blob": "6af6690194dd74cfc88436a2374b5472097ee9cd",
+      "bytes": 12534
+    },
+    {
+      "path": "fxii/unified_research.py",
+      "blob": "979f2413bbe159d7567e78fd2b41c0bda6b64e8e",
+      "bytes": 19573
+    },
+    {
+      "path": "fxii/units.py",
+      "blob": "3b086ccabf1da74816df460f547f5a8b7c4b059c",
+      "bytes": 1533
+    },
+    {
+      "path": "fxii/universe_discovery.py",
+      "blob": "ff5864b2a66ca5d82a21bcb14ad9accb222bd1f8",
+      "bytes": 9095
+    },
+    {
+      "path": "fxii/universe_ui.py",
+      "blob": "8a529be3f99937e4afb13faeedc6e32765654722",
+      "bytes": 8344
+    },
+    {
+      "path": "fxii/volume_research.py",
+      "blob": "b284e9d396f950bd6769ac9d6b3e66e7eb51a642",
+      "bytes": 20879
+    },
+    {
+      "path": "fxii/webapp.py",
+      "blob": "2f0461a48166640df7d2121729f9c64a121c1f1d",
+      "bytes": 43423
+    },
+    {
+      "path": "fxii/windows_sensors.py",
+      "blob": "ead1a4f85af421d4c89b04e8a0b967dd6a10401a",
+      "bytes": 2038
+    },
+    {
+      "path": "mt4/Fx_II_ActivityMonitor.mq4",
+      "blob": "bd22c2c9aac8da352833840a35f60b89eadd7c54",
+      "bytes": 1928
+    },
+    {
+      "path": "mt4/Fx_II_Bridge.mq4",
+      "blob": "8c0f88aac63463aed9f4927f3c177861427a9e04",
+      "bytes": 18031
+    },
+    {
+      "path": "mt4/Fx_II_DemoExecutor.mq4",
+      "blob": "948a8afe8d6d9e11dbd65630cbeab81cd8566804",
+      "bytes": 6042
+    },
+    {
+      "path": "mt4/Fx_II_MarketMonitor.mq4",
+      "blob": "203a7ab4e7e3ab17b7b564074fe4ac156334e8e5",
+      "bytes": 1950
+    },
+    {
+      "path": "mt4/Fx_II_Observer.mq4",
+      "blob": "4d7847414fe91cde3a1d8fd5f7ad73d474db2881",
+      "bytes": 11496
+    },
+    {
+      "path": "mt4/Fx_II_UniverseDiscovery.mq4",
+      "blob": "5ca9cf6de2306609bcda7d9ec908cee0e6a6f43f",
+      "bytes": 3575
+    },
+    {
+      "path": "pyproject.toml",
+      "blob": "996317cee90d2b37498146f56ed5f9206ab13d5e",
+      "bytes": 327
+    },
+    {
+      "path": "requirements-dev.txt",
+      "blob": "656a16ec409682ef0b4463a628eb0c98ffd8e67e",
+      "bytes": 49
+    },
+    {
+      "path": "requirements-nextgen.txt",
+      "blob": "f840701da95a6022adcce18ccd8cdc0eea3f1e43",
+      "bytes": 70
+    },
+    {
+      "path": "requirements-research.txt",
+      "blob": "bd9f87a1506bf3937a0a82e8b38367b481725839",
+      "bytes": 192
+    },
+    {
+      "path": "requirements.txt",
+      "blob": "f3929ea26c2f07ab52fb1d210aedc809258e3b17",
+      "bytes": 99
+    },
+    {
+      "path": "scripts/audit-day16.ps1",
+      "blob": "e42b22b10d94f1ecadc18eb97eb14f44fb301d28",
+      "bytes": 6592
+    },
+    {
+      "path": "scripts/collect-day13-audit.ps1",
+      "blob": "9018008653a88f68ae2818e678d847fde00033eb",
+      "bytes": 1167
+    },
+    {
+      "path": "scripts/configure-day16-free.ps1",
+      "blob": "961d6c973761142dd658251e5d56c29ccc37fa14",
+      "bytes": 4427
+    },
+    {
+      "path": "scripts/configure-day16-recovery.ps1",
+      "blob": "e3bc3a4bbfdb91e03840a6a99cfc7021888107ae",
+      "bytes": 1430
+    },
+    {
+      "path": "scripts/deploy-astra-limited.ps1",
+      "blob": "b9096dba4c5270cdd7de3b58576088aa34c86d8b",
+      "bytes": 33657
+    },
+    {
+      "path": "scripts/deploy-audit21-pm.py",
+      "blob": "941e58222d2a4235f1d1ab7cf97a005b9ce2846c",
+      "bytes": 8801
+    },
+    {
+      "path": "scripts/deploy-audit21.py",
+      "blob": "2e3a827374da85aadc9aef888bc8113465c8ebbc",
+      "bytes": 6614
+    },
+    {
+      "path": "scripts/deploy-audit22.py",
+      "blob": "85fbb90da408ba374fc89ef12d8ba38e6644aad4",
+      "bytes": 12353
+    },
+    {
+      "path": "scripts/deploy-audit23.py",
+      "blob": "52ec7db987b506b5b3c9cc7910ae7b30a0ab0824",
+      "bytes": 12365
+    },
+    {
+      "path": "scripts/deploy-audit25-directional.py",
+      "blob": "cbb4720f9772f43053ea5399403685bf6afe8b15",
+      "bytes": 12590
+    },
+    {
+      "path": "scripts/deploy-cme-recovery.ps1",
+      "blob": "9d58dd48c33bca9dc792d6a0f6f2775e73dad65b",
+      "bytes": 38584
+    },
+    {
+      "path": "scripts/deploy-day13-completion.ps1",
+      "blob": "0eb84401a3de9e5b0ca939ea88c4eec23b82116e",
+      "bytes": 28509
+    },
+    {
+      "path": "scripts/deploy-day13-extension.ps1",
+      "blob": "73250f7325fa68c6b4b30988f0d81eb8ded8cc55",
+      "bytes": 28369
+    },
+    {
+      "path": "scripts/deploy-day13-research.ps1",
+      "blob": "f1f80906b5337a20cbbd683e1e7313868389bbc8",
+      "bytes": 28237
+    },
+    {
+      "path": "scripts/deploy-day16-recovery.ps1",
+      "blob": "fe82ac829673265e04adb00667d9a155bc5c568e",
+      "bytes": 33682
+    },
+    {
+      "path": "scripts/deploy-day16-research-v2.ps1",
+      "blob": "f44b2c43b3ebb69ddfd254fbafa984498390d556",
+      "bytes": 44732
+    },
+    {
+      "path": "scripts/deploy-day16.ps1",
+      "blob": "21761b23e129ea865a014cf52e4f36f4da277b9c",
+      "bytes": 32898
+    },
+    {
+      "path": "scripts/deploy-edge-study.ps1",
+      "blob": "f781ad35203c9c6320aef8129b8773df3e2fbfd7",
+      "bytes": 8564
+    },
+    {
+      "path": "scripts/deploy-exit-research-v2.ps1",
+      "blob": "bdc94cea7cac92695510ab3b94a457eb31336823",
+      "bytes": 7875
+    },
+    {
+      "path": "scripts/deploy-frequency-focus.ps1",
+      "blob": "79f36ff5c82a90085eca0812af3ffe3788044d5c",
+      "bytes": 38063
+    },
+    {
+      "path": "scripts/deploy-frequency-research.ps1",
+      "blob": "f9b0d199366a02ab03a656e1f9b1a2e04686bae0",
+      "bytes": 37626
+    },
+    {
+      "path": "scripts/deploy-g-fund-no-time.ps1",
+      "blob": "939669af7e687291d0762763c102ad765b7ee83e",
+      "bytes": 8054
+    },
+    {
+      "path": "scripts/deploy-gmail-heartbeat.ps1",
+      "blob": "0101d6879b8a594f5a3fb4c485ac4f31647e3290",
+      "bytes": 8350
+    },
+    {
+      "path": "scripts/deploy-groq-sdk.ps1",
+      "blob": "2ba7f0c6bf8dbb1fdf650e6e0d01bb3e9ebc34ad",
+      "bytes": 34354
+    },
+    {
+      "path": "scripts/deploy-independent-strategies.ps1",
+      "blob": "02b0dee141a3815e648745a622c0c9e28d028702",
+      "bytes": 7289
+    },
+    {
+      "path": "scripts/deploy-lifecycle-discovery.ps1",
+      "blob": "4ce94edd9dd24ac0ca18faf3322e6e339fe6e2f2",
+      "bytes": 11089
+    },
+    {
+      "path": "scripts/deploy-market-mood.ps1",
+      "blob": "f573f47490a02521fd17a70be2971e84623ef339",
+      "bytes": 8649
+    },
+    {
+      "path": "scripts/deploy-market-universe.ps1",
+      "blob": "9d605e8d94bfbeb2d169eea311f5c3ec7d3de581",
+      "bytes": 11648
+    },
+    {
+      "path": "scripts/deploy-mesh24.py",
+      "blob": "83e254b9ceacab65a59e40b99d08ddf667c199dd",
+      "bytes": 14273
+    },
+    {
+      "path": "scripts/deploy-mood-ticks.ps1",
+      "blob": "420b042ae3eb0e65563386d7f4e5f802b6c3ae85",
+      "bytes": 8374
+    },
+    {
+      "path": "scripts/deploy-multiscale-pullback.ps1",
+      "blob": "c77fda70a12643fbab4ef60d7dc862af3dd366a4",
+      "bytes": 41945
+    },
+    {
+      "path": "scripts/deploy-nextgen-graphs.ps1",
+      "blob": "9e8fbc73e2f965a97edd91fc5c03534d032dd7f2",
+      "bytes": 4740
+    },
+    {
+      "path": "scripts/deploy-nextgen.ps1",
+      "blob": "ea5a063b916a16a7ba8a622ccae13d03e7156737",
+      "bytes": 32285
+    },
+    {
+      "path": "scripts/deploy-notifications.ps1",
+      "blob": "efb18169c16f6a80ce932d69f5ddb9f12b611122",
+      "bytes": 8176
+    },
+    {
+      "path": "scripts/deploy-openai-recovery.ps1",
+      "blob": "c30d12b1655476bbfd2dae94be0e7229422c2c77",
+      "bytes": 9809
+    },
+    {
+      "path": "scripts/deploy-openrouter-resilience.ps1",
+      "blob": "62c51e97d97a12e1e90476cb63ad94dd2bf69904",
+      "bytes": 34834
+    },
+    {
+      "path": "scripts/deploy-opportunity23.py",
+      "blob": "22b7d4ac7dd00ebe8bda5f3aa5db068a0cdd8737",
+      "bytes": 10950
+    },
+    {
+      "path": "scripts/deploy-paid-holiday.ps1",
+      "blob": "acb4fead07963800d5012036f565fdca4091c375",
+      "bytes": 8713
+    },
+    {
+      "path": "scripts/deploy-paid-preopen.ps1",
+      "blob": "f121e55a418af0a8493ddfe78c6e268cef7349f0",
+      "bytes": 8756
+    },
+    {
+      "path": "scripts/deploy-pullback-ai-anchor.ps1",
+      "blob": "bd09a8d441815c4cb3ed9c22197450e9e78c7dd0",
+      "bytes": 8383
+    },
+    {
+      "path": "scripts/deploy-pullback-risk-comparison.ps1",
+      "blob": "8def1cab400a8b5e3d897b976757552219c19b29",
+      "bytes": 42302
+    },
+    {
+      "path": "scripts/deploy-pullback-role-matrix.ps1",
+      "blob": "300ff90432620b709be55857bfff4f016fe6c074",
+      "bytes": 8497
+    },
+    {
+      "path": "scripts/deploy-ranking-count.ps1",
+      "blob": "d825500a87729fcffbfe82f7f3fff4c225360af9",
+      "bytes": 4895
+    },
+    {
+      "path": "scripts/deploy-ranking-history.py",
+      "blob": "8e7017110219421cb4e4c47004e33ff439f314bd",
+      "bytes": 7253
+    },
+    {
+      "path": "scripts/deploy-research-governance.ps1",
+      "blob": "e63096028e9bc7aab4b5324c48f2d8ba12b3510a",
+      "bytes": 32785
+    },
+    {
+      "path": "scripts/deploy-research-guard.ps1",
+      "blob": "4086653cf5c47d4ed6d5d279b2b71fc50bed0949",
+      "bytes": 32818
+    },
+    {
+      "path": "scripts/deploy-research-integrity.ps1",
+      "blob": "0aa38f641a4652adcdcf1c811fc16a3800e28e0a",
+      "bytes": 33923
+    },
+    {
+      "path": "scripts/deploy-rrl25.py",
+      "blob": "570b36c385099cbe478b0b52dc839e0475e9d36c",
+      "bytes": 13900
+    },
+    {
+      "path": "scripts/deploy-service-health.ps1",
+      "blob": "89f7e7b60d853b187b0e5266bee992ca27c22fdc",
+      "bytes": 10021
+    },
+    {
+      "path": "scripts/deploy-shared-budget.ps1",
+      "blob": "23a719a96c32c69ac34b312ee078ab568330907b",
+      "bytes": 9508
+    },
+    {
+      "path": "scripts/deploy-strategy-rankings.ps1",
+      "blob": "546793fb75e4d8ee60070b53fb5a78c384f7b42e",
+      "bytes": 10239
+    },
+    {
+      "path": "scripts/deploy-strategy-research.ps1",
+      "blob": "f49750e7fba3eb6aaeab2c8ed056058441281cde",
+      "bytes": 28350
+    },
+    {
+      "path": "scripts/deploy-structured-response.ps1",
+      "blob": "40d0a29322745b6c46a95856bf92665618ed1203",
+      "bytes": 35717
+    },
+    {
+      "path": "scripts/deploy-timing24.py",
+      "blob": "0274ac694877c7fea3dee0b1b3b1566eb8e4eb14",
+      "bytes": 12824
+    },
+    {
+      "path": "scripts/deploy-unified-portfolio.ps1",
+      "blob": "b443e8d758eead43963f9efbb62f38f29d00b130",
+      "bytes": 37046
+    },
+    {
+      "path": "scripts/deploy-unified-research.ps1",
+      "blob": "7f88cc5b8f5ba98209e8b967c4c519d99f526668",
+      "bytes": 36583
+    },
+    {
+      "path": "scripts/deploy-universe-ui.py",
+      "blob": "106ed1e25adb9e3404fcb0f2c6ac92ee99e29000",
+      "bytes": 12408
+    },
+    {
+      "path": "scripts/deploy-universe36.py",
+      "blob": "202d955828800ad6eac6e6923a5c8629e118295c",
+      "bytes": 15542
+    },
+    {
+      "path": "scripts/deploy-volume-research.ps1",
+      "blob": "a5a8f71f45f6001ec5b5dc799590532a0a6af6f0",
+      "bytes": 38449
+    },
+    {
+      "path": "scripts/deploy-workspace-ui.ps1",
+      "blob": "d977f74329b62732626a2e7fd0959a7ff9253e6b",
+      "bytes": 5627
+    },
+    {
+      "path": "scripts/import-paper-protocols.ps1",
+      "blob": "3a20273055e6ec479a049b62bac9133fe9f87b02",
+      "bytes": 1125
+    },
+    {
+      "path": "scripts/install-participation.ps1",
+      "blob": "7369ec0299275c4dd3f19b3073d16b1b27c1e16b",
+      "bytes": 1013
+    },
+    {
+      "path": "scripts/install-research-ea.ps1",
+      "blob": "1a8499bd58ea5661d796345ba06f5199d9476f0f",
+      "bytes": 1839
+    },
+    {
+      "path": "scripts/measure-network-etw.ps1",
+      "blob": "fa1478280b3636faeccb124d6ba6ec3c9e6fdd2d",
+      "bytes": 2428
+    },
+    {
+      "path": "scripts/migrate-openrouter-gemma.py",
+      "blob": "036a1493381068c194b14860a8a375509d93a331",
+      "bytes": 15718
+    },
+    {
+      "path": "scripts/recover.ps1",
+      "blob": "b584dfd8ac293183a6503b48170da58ae7fa1b4e",
+      "bytes": 423
+    },
+    {
+      "path": "scripts/register-recovery.ps1",
+      "blob": "50c99d4093802a5e369bf56bcd2472466fe9ec7c",
+      "bytes": 1170
+    },
+    {
+      "path": "scripts/register-startup.ps1",
+      "blob": "9ac363734f64e055e4ee7422b892ed794ec893cd",
+      "bytes": 831
+    },
+    {
+      "path": "scripts/setup.ps1",
+      "blob": "78d9f678bf9689f590908211f488e979586f1d04",
+      "bytes": 2386
+    },
+    {
+      "path": "scripts/start.ps1",
+      "blob": "3a63fcc9a28f0ae5a8d7502ddadea66342b0223d",
+      "bytes": 1463
+    },
+    {
+      "path": "scripts/stop-flat-console.py",
+      "blob": "4dcfafd2c2a2d7bad457d137552c1bcb39235542",
+      "bytes": 1243
+    },
+    {
+      "path": "scripts/test-isolated.py",
+      "blob": "5737ce081cf5edd37994fa61790bfc0280d81234",
+      "bytes": 1759
+    },
+    {
+      "path": "scripts/unregister-startup.ps1",
+      "blob": "0789d816b9209bac77cbaa67fb6bd6a1d95725f2",
+      "bytes": 148
+    },
+    {
+      "path": "scripts/verify-free-ai.ps1",
+      "blob": "6c9d2c75f44d3306c096fa8317cedae92ff40790",
+      "bytes": 663
+    },
+    {
+      "path": "tests/browser_workspace.cjs",
+      "blob": "c1a14c8fedbd2cde819e99f2f62149b7084ad7be",
+      "bytes": 11682
+    },
+    {
+      "path": "tests/conftest.py",
+      "blob": "bc2103f3456ae88c54832d36894067d23624579a",
+      "bytes": 2018
+    },
+    {
+      "path": "tests/test_ai_context_recovery.py",
+      "blob": "ba7d242d150d2b3094d9f8f310b91d0c76b015c6",
+      "bytes": 3447
+    },
+    {
+      "path": "tests/test_ai_multiprovider.py",
+      "blob": "4de53b9992dfa3b14af2d105197aecb384868354",
+      "bytes": 4172
+    },
+    {
+      "path": "tests/test_ai_quality.py",
+      "blob": "6c8dd4254f51ca4641ba64cb2c8a580f0730d7a8",
+      "bytes": 7735
+    },
+    {
+      "path": "tests/test_astra_evidence.py",
+      "blob": "5b2db2ba36fdb0d1b53d30e592b20da0c7749864",
+      "bytes": 8718
+    },
+    {
+      "path": "tests/test_audit21_pm.py",
+      "blob": "d40b2c994cc148ff9fbaefcf7416252dea942177",
+      "bytes": 5364
+    },
+    {
+      "path": "tests/test_audit21_research.py",
+      "blob": "c87006350d13e0bd37062311a9245060e09cb646",
+      "bytes": 3201
+    },
+    {
+      "path": "tests/test_audit22_deploy.py",
+      "blob": "e8949f2d1afbaa17c3bb35d03430d47ed36fdc4b",
+      "bytes": 3127
+    },
+    {
+      "path": "tests/test_audit24_followups.py",
+      "blob": "eaae10354aea0b3ec406ba31b3f1f2060527798a",
+      "bytes": 2206
+    },
+    {
+      "path": "tests/test_audusd_analysis.py",
+      "blob": "117b29219b2ee590b81005848fb722a6b4ba5a6e",
+      "bytes": 2570
+    },
+    {
+      "path": "tests/test_broker_evidence.py",
+      "blob": "d927b1ac7e48affecb0d19ff25a1e4466b984753",
+      "bytes": 691
+    },
+    {
+      "path": "tests/test_budget_partition.py",
+      "blob": "685e31fb636081457dd4b5e975f65982c5eede08",
+      "bytes": 1659
+    },
+    {
+      "path": "tests/test_chart_ui.cjs",
+      "blob": "9d08ca2f0ce37ca8f0f7febe0dfbe1e318950b10",
+      "bytes": 20371
+    },
+    {
+      "path": "tests/test_cme_datamine.py",
+      "blob": "d63f8f8f7fcc75d668617b0035efb18fe8e1be40",
+      "bytes": 4839
+    },
+    {
+      "path": "tests/test_combined_budget.py",
+      "blob": "a695b3ee122fc0b5ce3337441346fd4df02ed40f",
+      "bytes": 5451
+    },
+    {
+      "path": "tests/test_comparison.py",
+      "blob": "77f282e0ad1cf66a6ffadd48668d206cbe2bed50",
+      "bytes": 1196
+    },
+    {
+      "path": "tests/test_day13_extended.py",
+      "blob": "ee1d4314e08725646df1c1afe278f6cf377e68d6",
+      "bytes": 3390
+    },
+    {
+      "path": "tests/test_day13_research.py",
+      "blob": "9f68b4b60851fc047e34e4616a00304d7ddc38f9",
+      "bytes": 1392
+    },
+    {
+      "path": "tests/test_day16_recovery.py",
+      "blob": "ebf3cff37a0adff3307d6fbf9e1bce2f7fa3dddf",
+      "bytes": 8384
+    },
+    {
+      "path": "tests/test_day16_research.py",
+      "blob": "371ba82a579507bd8d9e5ceeba7cdcf609509b90",
+      "bytes": 6598
+    },
+    {
+      "path": "tests/test_day16_research_v2.py",
+      "blob": "5fe3708fdb0b69f6d37232e164a4b4a600d3114d",
+      "bytes": 3542
+    },
+    {
+      "path": "tests/test_decision_timeline.py",
+      "blob": "a8ea44b768b368c9ad49c0ec2a6459166db634f7",
+      "bytes": 2729
+    },
+    {
+      "path": "tests/test_demo_auto.py",
+      "blob": "d62a5207c13d6c10e488a9f7e3a5fc71f42a3d5e",
+      "bytes": 3025
+    },
+    {
+      "path": "tests/test_demo_price_trial.py",
+      "blob": "a1fcf666c9340ba3962d3e0b7015e2512f1997f7",
+      "bytes": 4984
+    },
+    {
+      "path": "tests/test_demo_rank.py",
+      "blob": "ee839770008b0e3731e0dd68bcb7fce429fe7f35",
+      "bytes": 3959
+    },
+    {
+      "path": "tests/test_demo_review.py",
+      "blob": "a3e48171623914aadc3c9240cbd8f792fbbb470c",
+      "bytes": 2732
+    },
+    {
+      "path": "tests/test_demo_transport.py",
+      "blob": "bcd6f67e48ec15cd9bb06cf30cc9c9b6f50f0d73",
+      "bytes": 790
+    },
+    {
+      "path": "tests/test_disagreement_research.py",
+      "blob": "02de5122842414ef129a43dcd87966ab98e9aa63",
+      "bytes": 9676
+    },
+    {
+      "path": "tests/test_dispatch_envelope.py",
+      "blob": "ee57282761aa1fe8ade62ca12d4795cdf988d6c4",
+      "bytes": 3350
+    },
+    {
+      "path": "tests/test_edge_evidence.py",
+      "blob": "f2973de84e290a8df5689ea3a1376ba41d17ef5c",
+      "bytes": 4032
+    },
+    {
+      "path": "tests/test_edge_study.py",
+      "blob": "ab24a6eac90ea6e8800e6a40f9d24f21f994ea1f",
+      "bytes": 6252
+    },
+    {
+      "path": "tests/test_engine.py",
+      "blob": "4157cfe286b2228d1bb3ab6912ffa5e32dd03d15",
+      "bytes": 5469
+    },
+    {
+      "path": "tests/test_entry_timing.py",
+      "blob": "fcdeb7854b7336cab8ce02efc09b38ed24a4e0fb",
+      "bytes": 7945
+    },
+    {
+      "path": "tests/test_execution_journal.py",
+      "blob": "be2bad8b17ca3360cc841c3f4ea9d58e56f3559a",
+      "bytes": 1852
+    },
+    {
+      "path": "tests/test_execution_plan.py",
+      "blob": "c74694f91fbbe0abf77ad8fb1cf95acd746faf97",
+      "bytes": 3831
+    },
+    {
+      "path": "tests/test_executor_read_retry.py",
+      "blob": "79fcc7b3de08b00989a3841cb6bcf2f57d4ea861",
+      "bytes": 2805
+    },
+    {
+      "path": "tests/test_exit_research_v2.py",
+      "blob": "886269029a6d3efaf2111472fa38cd56ad50247f",
+      "bytes": 5258
+    },
+    {
+      "path": "tests/test_free_ai_evaluation.py",
+      "blob": "72291e95cffb2d95daa7dea01e595d0700e58a15",
+      "bytes": 5548
+    },
+    {
+      "path": "tests/test_frequency_focus.py",
+      "blob": "1c7efbe3268b8d4dbaa0c2f9ba02b6f6e6b7cd55",
+      "bytes": 4539
+    },
+    {
+      "path": "tests/test_frequency_research.py",
+      "blob": "3ed12d2c53177a81cb15a7a0f04bc3c3af6f0178",
+      "bytes": 8841
+    },
+    {
+      "path": "tests/test_fundamental.py",
+      "blob": "4791a1c2eaca9819ccd0b21751108e1b99efa073",
+      "bytes": 2866
+    },
+    {
+      "path": "tests/test_g_fund_no_time.py",
+      "blob": "b71f901e7420805a74bb9352056c3efea4d09093",
+      "bytes": 4249
+    },
+    {
+      "path": "tests/test_gemma_migration.py",
+      "blob": "57bac188cbd590b51014d77b99af5a5dc06284b7",
+      "bytes": 5277
+    },
+    {
+      "path": "tests/test_gmail_heartbeat.py",
+      "blob": "52962f6ed4a5b7b59d85607e2c10de7d7bffe043",
+      "bytes": 2741
+    },
+    {
+      "path": "tests/test_groq_sdk.py",
+      "blob": "1df1f4291031a85b631827aa6e436d53f086fe91",
+      "bytes": 3467
+    },
+    {
+      "path": "tests/test_independent_strategies.py",
+      "blob": "778bb286689609a5cc2d29131360de6cf050f00f",
+      "bytes": 7169
+    },
+    {
+      "path": "tests/test_isolated_runner.py",
+      "blob": "476364d0a643f6edbdc8fa95e69c43cd16cbfce5",
+      "bytes": 1951
+    },
+    {
+      "path": "tests/test_line_notify.py",
+      "blob": "955fe9daf6fcd6a00e3d5f70176c2849b0557813",
+      "bytes": 5311
+    },
+    {
+      "path": "tests/test_long_charts.py",
+      "blob": "ea1e1cef827c8d7de8f94e1f1c2f8b827a0d0ae9",
+      "bytes": 2305
+    },
+    {
+      "path": "tests/test_mail_details.py",
+      "blob": "fee5230c1e6a214b764b59185f46f4c646d700ce",
+      "bytes": 4931
+    },
+    {
+      "path": "tests/test_manual_swap.py",
+      "blob": "c6cd8b28e8e74c9d5d5421ce1677b811e4795928",
+      "bytes": 5065
+    },
+    {
+      "path": "tests/test_manual_swap_rollover.py",
+      "blob": "fd66bb5d710375496f3afd38c91156b44c83531b",
+      "bytes": 7213
+    },
+    {
+      "path": "tests/test_manual_swap_trial.py",
+      "blob": "1b41da911280fc0ac1aed5b61aacfa7cf65f2789",
+      "bytes": 8155
+    },
+    {
+      "path": "tests/test_market_mood.py",
+      "blob": "71fb6be30b1af8819ffc9d50925e0320c02d9f2c",
+      "bytes": 5087
+    },
+    {
+      "path": "tests/test_market_universe.py",
+      "blob": "912327350f5e3d75f4736ab69082173accc8f90a",
+      "bytes": 3862
+    },
+    {
+      "path": "tests/test_market_upgrade.py",
+      "blob": "b44d0d7f3908fa8e7a2f5b9eaec022cf3c8bdf94",
+      "bytes": 977
+    },
+    {
+      "path": "tests/test_mesh_research.py",
+      "blob": "d7ac417afaa7e18c32d2e80c0bb2571fb1329814",
+      "bytes": 14415
+    },
+    {
+      "path": "tests/test_mesh_ui.cjs",
+      "blob": "4d3ea914d6c47fb9a955dbe093d8b47269c133ad",
+      "bytes": 5060
+    },
+    {
+      "path": "tests/test_mesh_validation.py",
+      "blob": "1c9bc2d1f7ff6f4d6f8b310b391542e72c14e8fa",
+      "bytes": 7454
+    },
+    {
+      "path": "tests/test_monitor.py",
+      "blob": "041ef2e7c45fd2ea48b9cf791affad7f073343b9",
+      "bytes": 1526
+    },
+    {
+      "path": "tests/test_multi_ai_ui.cjs",
+      "blob": "ec9f1d8a68be9269fbf8c861f9217dfb4af1f2ce",
+      "bytes": 2838
+    },
+    {
+      "path": "tests/test_multi_engine.py",
+      "blob": "9ca8a451c6510f5f3cf50a8453242cfcb274d54e",
+      "bytes": 1836
+    },
+    {
+      "path": "tests/test_multiscale_pullback.py",
+      "blob": "923e0487d8827a54c9652439c9afeb3ec9c39e93",
+      "bytes": 5301
+    },
+    {
+      "path": "tests/test_network_health.py",
+      "blob": "121b4a0eb102ae485f7b3df00c88377093d2832c",
+      "bytes": 516
+    },
+    {
+      "path": "tests/test_new_mechanisms.py",
+      "blob": "dd399b05fc065da7baf6186615ec28075695f5d2",
+      "bytes": 752
+    },
+    {
+      "path": "tests/test_next_policy.py",
+      "blob": "5a90a52fcf9ee0820d2dec02cafd40a26455a36d",
+      "bytes": 1440
+    },
+    {
+      "path": "tests/test_nextgen_models.py",
+      "blob": "1a706fa1b20aee08cfb408621e8ff07b8d583536",
+      "bytes": 9529
+    },
+    {
+      "path": "tests/test_nextgen_research.py",
+      "blob": "942ad9a8be5fd4d2c672c25788931ebe4913f9e7",
+      "bytes": 6881
+    },
+    {
+      "path": "tests/test_nextgen_ui.cjs",
+      "blob": "18a31a72c27c7be7ec760c47545b8ae1bcf43c9d",
+      "bytes": 3856
+    },
+    {
+      "path": "tests/test_notification_environment.py",
+      "blob": "3907a09d4ab8074406c024221acbf72f4305fc3d",
+      "bytes": 1867
+    },
+    {
+      "path": "tests/test_notification_policy.py",
+      "blob": "eaa7125a8f0cd00c4f7fa3ac25273a9330975c26",
+      "bytes": 3446
+    },
+    {
+      "path": "tests/test_notification_priority.py",
+      "blob": "b15fd2b23717a3d1fec0122615b70770c0c968bc",
+      "bytes": 4366
+    },
+    {
+      "path": "tests/test_official_swap.py",
+      "blob": "c6fccdc460f513f2265e49767580cf1d3232c377",
+      "bytes": 2788
+    },
+    {
+      "path": "tests/test_openai_recovery.py",
+      "blob": "5b3119151393b10b2d3e0aef0a9d9f45749601ed",
+      "bytes": 5231
+    },
+    {
+      "path": "tests/test_openrouter_resilience.py",
+      "blob": "6d05cb73938443f022b1a82fdcbe28a234f73c66",
+      "bytes": 6985
+    },
+    {
+      "path": "tests/test_opportunity_research.py",
+      "blob": "f24d76b3a1ea66c93da458c32a35291b33a5dd37",
+      "bytes": 6973
+    },
+    {
+      "path": "tests/test_p2_upgrade.py",
+      "blob": "0d3586672abf1e40b1c5ec52e319a0ead14eaa24",
+      "bytes": 1179
+    },
+    {
+      "path": "tests/test_paid_pause.py",
+      "blob": "ee6e8b9bcbc66bb87454589514779d036239d578",
+      "bytes": 5392
+    },
+    {
+      "path": "tests/test_pair_history.py",
+      "blob": "404961d1eba9b3bcd8ed34cbba80584e3dbca87c",
+      "bytes": 1836
+    },
+    {
+      "path": "tests/test_paper_broker.py",
+      "blob": "a08fd90515412ff9831490b641814aad9acc9935",
+      "bytes": 1949
+    },
+    {
+      "path": "tests/test_paper_integration.py",
+      "blob": "38fcf18aff5f0da63bac82a949d65931a3ddce64",
+      "bytes": 1305
+    },
+    {
+      "path": "tests/test_participation.py",
+      "blob": "0aef2c579b85b91cbb9ac79a7260783b16526a68",
+      "bytes": 2796
+    },
+    {
+      "path": "tests/test_polymarket.py",
+      "blob": "ae964a833555b116b74ac7f951f7dfa370a2fb58",
+      "bytes": 2596
+    },
+    {
+      "path": "tests/test_portfolio.py",
+      "blob": "1a470ca1e3ba47554102a11b327eea1f0b0eca5c",
+      "bytes": 1301
+    },
+    {
+      "path": "tests/test_portfolio_floating.py",
+      "blob": "63573d8c58a48f91ecb51802387b483e7aebdaf6",
+      "bytes": 4624
+    },
+    {
+      "path": "tests/test_position_actions.py",
+      "blob": "0faebe60446b71e8c237e504aa2421ae95c689b1",
+      "bytes": 3291
+    },
+    {
+      "path": "tests/test_position_overview.py",
+      "blob": "61720246a33cca54cb759e6679cd8f7507ece403",
+      "bytes": 2516
+    },
+    {
+      "path": "tests/test_position_safe_deploy.py",
+      "blob": "4efd1dd93f9e67b4eb85c2ca7e0b0cf32fc3d78d",
+      "bytes": 3225
+    },
+    {
+      "path": "tests/test_preopen.py",
+      "blob": "0394aafdc60703642418b7b744ee9caa8b302f10",
+      "bytes": 5420
+    },
+    {
+      "path": "tests/test_presentation.py",
+      "blob": "57a85462f160fba0b6bf8fb5d9025169ea1c4ded",
+      "bytes": 893
+    },
+    {
+      "path": "tests/test_profit_trailing.py",
+      "blob": "45578a3618377ffdbaba6ae02f64827acf49a698",
+      "bytes": 10665
+    },
+    {
+      "path": "tests/test_pullback_ai_anchor.py",
+      "blob": "b76b66fe9e08b1d75756e2e43732f0d41e42f6fb",
+      "bytes": 5516
+    },
+    {
+      "path": "tests/test_pullback_risk_comparison.py",
+      "blob": "bbdb04161e4f7a074bdd6f77e251563569c5176d",
+      "bytes": 4371
+    },
+    {
+      "path": "tests/test_pullback_role_matrix.py",
+      "blob": "fee89628e61291707d0866cf83e32d32a9b47d92",
+      "bytes": 4246
+    },
+    {
+      "path": "tests/test_pullback_strategy.py",
+      "blob": "735e2a9881e7d9a4be1fc7b11372c21328455fe7",
+      "bytes": 9358
+    },
+    {
+      "path": "tests/test_quality_phase2.py",
+      "blob": "155ce98faac8fd43c9cab4f9a09542f5ed94a085",
+      "bytes": 5587
+    },
+    {
+      "path": "tests/test_relative_volume.py",
+      "blob": "db9c0d774738e8286cb5353cd5b4d085ff3d7c55",
+      "bytes": 4734
+    },
+    {
+      "path": "tests/test_requote_review.py",
+      "blob": "5e2da4caf65eca1389a4edbf4584c436854564a9",
+      "bytes": 3948
+    },
+    {
+      "path": "tests/test_research.py",
+      "blob": "4a36dcc74e3802ff00d57b9f788ba1333b6bd2a7",
+      "bytes": 1922
+    },
+    {
+      "path": "tests/test_research_completion.py",
+      "blob": "77d92b21edf103224a421dc93020317dac42daec",
+      "bytes": 2304
+    },
+    {
+      "path": "tests/test_research_completion_v2.py",
+      "blob": "131edfdb4be9ab8df7fa8a596e50be05528297d9",
+      "bytes": 5722
+    },
+    {
+      "path": "tests/test_research_exam.py",
+      "blob": "3a03b01356ff7e8efe8f96e48d317381a6b0b5fe",
+      "bytes": 1091
+    },
+    {
+      "path": "tests/test_research_exam_extended.py",
+      "blob": "fbed268cf0d5e546b59559bee87f30a05c9731d7",
+      "bytes": 2790
+    },
+    {
+      "path": "tests/test_research_followups.py",
+      "blob": "4dd8687f5c995317e9de96dcc8cb70f29a5194f7",
+      "bytes": 1682
+    },
+    {
+      "path": "tests/test_research_guard.py",
+      "blob": "f7c6de5a80540738b84bba0cc78fe167bbdab49c",
+      "bytes": 8352
+    },
+    {
+      "path": "tests/test_research_integrity.py",
+      "blob": "a836dd4881460145e15f3a9a19608bad49934753",
+      "bytes": 3821
+    },
+    {
+      "path": "tests/test_research_lab.py",
+      "blob": "374ff6eae4c5c2ecb4c2df60ae800e408fc50faf",
+      "bytes": 7712
+    },
+    {
+      "path": "tests/test_research_lifecycle.py",
+      "blob": "bb9eb5f2d4d2f6ff54a7f78a8b42dc76ce285762",
+      "bytes": 3514
+    },
+    {
+      "path": "tests/test_research_policy_v2.py",
+      "blob": "6a9e37991a1d520b092e382eda4aa075400abda6",
+      "bytes": 1660
+    },
+    {
+      "path": "tests/test_research_quotes.py",
+      "blob": "dc9746e0159a498bb8f2ef66746de1a4a8fc07fa",
+      "bytes": 4315
+    },
+    {
+      "path": "tests/test_research_v5.py",
+      "blob": "fa59cf3c9d084da53cac722072261e4b4ec01e49",
+      "bytes": 1432
+    },
+    {
+      "path": "tests/test_review_policy.py",
+      "blob": "749d9fb5f0f53df35ab7ec3a120c6250764afe7d",
+      "bytes": 911
+    },
+    {
+      "path": "tests/test_risk_input.py",
+      "blob": "e54586720f7a43406aead53a08dbc685b611ce11",
+      "bytes": 933
+    },
+    {
+      "path": "tests/test_rollover_report.py",
+      "blob": "fb6b94f562baeba57502bde3adc9385226877d93",
+      "bytes": 2761
+    },
+    {
+      "path": "tests/test_rollover_strategy.py",
+      "blob": "2b1f38a740c2fe1f8ed597799ae183f94f3ab424",
+      "bytes": 1399
+    },
+    {
+      "path": "tests/test_rrl_research.py",
+      "blob": "951545a6dd0fa9850bbd0ce2e4c503405d304b0b",
+      "bytes": 7708
+    },
+    {
+      "path": "tests/test_runtime_regressions.py",
+      "blob": "9be01c197bff72ea03476a7940afe2ac4e3aa4b3",
+      "bytes": 2500
+    },
+    {
+      "path": "tests/test_service_health.py",
+      "blob": "c64601fd0bd054b8b3e6b8b661cb59c86a99bb48",
+      "bytes": 5247
+    },
+    {
+      "path": "tests/test_service_health_ui.cjs",
+      "blob": "acf7dc09c1eedd064fcb36934d79bd8b8d051f25",
+      "bytes": 2369
+    },
+    {
+      "path": "tests/test_settlement_audit.py",
+      "blob": "a3f7a186c426fb6485c58f524c6cb00139935538",
+      "bytes": 1631
+    },
+    {
+      "path": "tests/test_shadow_risk.py",
+      "blob": "bc4b60d88dba7599cd189e50a2cc8f865aaf9f43",
+      "bytes": 804
+    },
+    {
+      "path": "tests/test_strategy_history.py",
+      "blob": "39593c2ff81c04bdb0a2591d45f6ca35c7a3536e",
+      "bytes": 4237
+    },
+    {
+      "path": "tests/test_strategy_rankings.py",
+      "blob": "14000f07a11586e70db208644a1f1855e214043f",
+      "bytes": 9290
+    },
+    {
+      "path": "tests/test_strategy_rankings_ui.cjs",
+      "blob": "681c0393f3f66a835ede792ba09b0a912a00cc67",
+      "bytes": 9993
+    },
+    {
+      "path": "tests/test_strategy_research.py",
+      "blob": "40c6cceb2b2cd761b675d4e77a50965e7d7efae3",
+      "bytes": 14930
+    },
+    {
+      "path": "tests/test_structured_response.py",
+      "blob": "db1a05bb6cd961be59a5f097907103be619f2bb1",
+      "bytes": 9423
+    },
+    {
+      "path": "tests/test_trade_history.py",
+      "blob": "fccef3d265a65f6212ee65c8b6c80d3ea3324819",
+      "bytes": 4859
+    },
+    {
+      "path": "tests/test_twelve_data_collector.py",
+      "blob": "53eea819f3357a53c7711d21217b243a48def24c",
+      "bytes": 2006
+    },
+    {
+      "path": "tests/test_unified_portfolio.py",
+      "blob": "fe69d6fbf5287fb7ee4310af8197b3a3d05b56df",
+      "bytes": 7177
+    },
+    {
+      "path": "tests/test_unified_research.py",
+      "blob": "afe40923dcba0d9c00c53173dd0c492535628900",
+      "bytes": 7064
+    },
+    {
+      "path": "tests/test_units.py",
+      "blob": "373df91dd193a28f8cfa0264ed241835970229f8",
+      "bytes": 1438
+    },
+    {
+      "path": "tests/test_universe36.py",
+      "blob": "1b9b4b93b1eaa5b01cc4e55001fbe80bf9310705",
+      "bytes": 9468
+    },
+    {
+      "path": "tests/test_universe36_ui.cjs",
+      "blob": "88cba82c3a8fc82c94549fe44e18bfd613d77451",
+      "bytes": 2531
+    },
+    {
+      "path": "tests/test_universe_live_ui.cjs",
+      "blob": "4ddff4d5dea2242ba271bb68e25e7749a30d7111",
+      "bytes": 1925
+    },
+    {
+      "path": "tests/test_universe_ui.py",
+      "blob": "4493deae02c5724005b28eb87e8131413b3f4516",
+      "bytes": 5976
+    },
+    {
+      "path": "tests/test_v2.py",
+      "blob": "df7b48cad4a3e25415343f6d982b2378258c564a",
+      "bytes": 643
+    },
+    {
+      "path": "tests/test_volume_research.py",
+      "blob": "1710c978e7c9dc9d8d325005bece7ad9f871c576",
+      "bytes": 6507
+    },
+    {
+      "path": "tests/test_web.py",
+      "blob": "d83cde0b2b4dee591b6f304c71d6c7d09b0ebf67",
+      "bytes": 1506
+    },
+    {
+      "path": "tests/test_weekend_recovery.py",
+      "blob": "d13ddcaa4205e893f8bec4d70dff8efa250f2fd8",
+      "bytes": 1845
+    },
+    {
+      "path": "tests/test_workspace_ui.cjs",
+      "blob": "8c93540b6bd62999ec218f81b883bcabfe8c47d5",
+      "bytes": 3987
+    }
+  ],
+  "open_drafts": [
+    {
+      "number": 29,
+      "files": [
+        {
+          "path": "docs/CHANGELOG.md",
+          "status": "modified",
+          "blob": "eb041eab6ff0cab560ca1a73004d9cf0f927d35f",
+          "reference_blob": "eb041eab6ff0cab560ca1a73004d9cf0f927d35f"
+        },
+        {
+          "path": "docs/CURRENT_STATUS.md",
+          "status": "modified",
+          "blob": "d8d25bab2a622082bb470481d65520bde2fb0482",
+          "reference_blob": "d8d25bab2a622082bb470481d65520bde2fb0482"
+        },
+        {
+          "path": "docs/HANDOVER.md",
+          "status": "modified",
+          "blob": "c494a3705f0a1f31b1c30d15384f5cf0f0667c49",
+          "reference_blob": "c494a3705f0a1f31b1c30d15384f5cf0f0667c49"
+        },
+        {
+          "path": "docs/MESH_RESEARCH.md",
+          "status": "modified",
+          "blob": "2eea4b312e1e35adf1cadd996b5f986745537349",
+          "reference_blob": "2eea4b312e1e35adf1cadd996b5f986745537349"
+        },
+        {
+          "path": "docs/NEW_CHAT_HANDOVER.md",
+          "status": "modified",
+          "blob": "7147dab97bb156d517835130bfd04eb3b43c04c4",
+          "reference_blob": "7147dab97bb156d517835130bfd04eb3b43c04c4"
+        },
+        {
+          "path": "docs/ROADMAP.md",
+          "status": "modified",
+          "blob": "d99d76a872dbe8a1376bada695b78715889d230b",
+          "reference_blob": "d99d76a872dbe8a1376bada695b78715889d230b"
+        },
+        {
+          "path": "docs/RRL_RESEARCH.md",
+          "status": "added",
+          "blob": "ab9ea278c39fe11c55480f530c4300d98e0635d2",
+          "reference_blob": "ab9ea278c39fe11c55480f530c4300d98e0635d2"
+        },
+        {
+          "path": "docs/SPECIFICATION.md",
+          "status": "modified",
+          "blob": "7b39831c00d4c60955ae95d1c87895031c305d3e",
+          "reference_blob": "7b39831c00d4c60955ae95d1c87895031c305d3e"
+        },
+        {
+          "path": "docs/STRATEGY_RANKINGS.md",
+          "status": "modified",
+          "blob": "c50939027e5263222f64131d10309263c7fe7609",
+          "reference_blob": "c50939027e5263222f64131d10309263c7fe7609"
+        },
+        {
+          "path": "docs/VALIDATION_HISTORY.md",
+          "status": "modified",
+          "blob": "41836f46faa24ade52a9efe05a4fab0372ee1bd1",
+          "reference_blob": "41836f46faa24ade52a9efe05a4fab0372ee1bd1"
+        },
+        {
+          "path": "fxii/mesh_research.py",
+          "status": "modified",
+          "blob": "b1f895238f9c06f8f35f28490a112ea0addfca2f",
+          "reference_blob": "b1f895238f9c06f8f35f28490a112ea0addfca2f"
+        },
+        {
+          "path": "fxii/mesh_validation.py",
+          "status": "modified",
+          "blob": "a797acfb1f6697dc23f56462003272ba8d9c11dc",
+          "reference_blob": "a797acfb1f6697dc23f56462003272ba8d9c11dc"
+        },
+        {
+          "path": "fxii/rrl_research.py",
+          "status": "added",
+          "blob": "a26ebcc5a307bbb526c0ac1d1bd53eee54ca3d00",
+          "reference_blob": "a26ebcc5a307bbb526c0ac1d1bd53eee54ca3d00"
+        },
+        {
+          "path": "fxii/static/index.html",
+          "status": "modified",
+          "blob": "fa2c50d8cc314458ff216ecef7b1ed55c79ed157",
+          "reference_blob": "fa2c50d8cc314458ff216ecef7b1ed55c79ed157"
+        },
+        {
+          "path": "fxii/static/mesh-research.js",
+          "status": "modified",
+          "blob": "a430ac3fdcd50cf293aaafcdd57f5b8babad27b3",
+          "reference_blob": "a430ac3fdcd50cf293aaafcdd57f5b8babad27b3"
+        },
+        {
+          "path": "fxii/webapp.py",
+          "status": "modified",
+          "blob": "2f0461a48166640df7d2121729f9c64a121c1f1d",
+          "reference_blob": "2f0461a48166640df7d2121729f9c64a121c1f1d"
+        },
+        {
+          "path": "scripts/audit-day16.ps1",
+          "status": "modified",
+          "blob": "e42b22b10d94f1ecadc18eb97eb14f44fb301d28",
+          "reference_blob": "e42b22b10d94f1ecadc18eb97eb14f44fb301d28"
+        },
+        {
+          "path": "scripts/deploy-rrl25.py",
+          "status": "added",
+          "blob": "570b36c385099cbe478b0b52dc839e0475e9d36c",
+          "reference_blob": "570b36c385099cbe478b0b52dc839e0475e9d36c"
+        },
+        {
+          "path": "tests/test_mesh_ui.cjs",
+          "status": "modified",
+          "blob": "4d3ea914d6c47fb9a955dbe093d8b47269c133ad",
+          "reference_blob": "4d3ea914d6c47fb9a955dbe093d8b47269c133ad"
+        },
+        {
+          "path": "tests/test_rrl_research.py",
+          "status": "added",
+          "blob": "951545a6dd0fa9850bbd0ce2e4c503405d304b0b",
+          "reference_blob": "951545a6dd0fa9850bbd0ce2e4c503405d304b0b"
+        }
+      ]
+    },
+    {
+      "number": 28,
+      "files": [
+        {
+          "path": "docs/AUDIT_20261225_DIRECTIONAL_RESEARCH.md",
+          "status": "added",
+          "blob": "5ccad36c609668bdb9f90cd7cf0f15c4fa3fe735",
+          "reference_blob": "5ccad36c609668bdb9f90cd7cf0f15c4fa3fe735"
+        },
+        {
+          "path": "docs/CHANGELOG.md",
+          "status": "modified",
+          "blob": "32936ae5c1179172f4d16bcbb9243a39efc85853",
+          "reference_blob": "eb041eab6ff0cab560ca1a73004d9cf0f927d35f"
+        },
+        {
+          "path": "docs/CURRENT_STATUS.md",
+          "status": "modified",
+          "blob": "a3662f1337410146c5766f73c5bff6e6134c11fd",
+          "reference_blob": "d8d25bab2a622082bb470481d65520bde2fb0482"
+        },
+        {
+          "path": "docs/HANDOVER.md",
+          "status": "modified",
+          "blob": "39eee3a8bcedf921fd113b6de26e02925c6c9c23",
+          "reference_blob": "c494a3705f0a1f31b1c30d15384f5cf0f0667c49"
+        },
+        {
+          "path": "docs/MESH_RESEARCH.md",
+          "status": "modified",
+          "blob": "56125994902a7918d10a31b56c75ee30e2df97a7",
+          "reference_blob": "2eea4b312e1e35adf1cadd996b5f986745537349"
+        },
+        {
+          "path": "docs/NEW_CHAT_HANDOVER.md",
+          "status": "modified",
+          "blob": "425d4da78f6c74696b93c4bde0c7e76328ed6d5d",
+          "reference_blob": "7147dab97bb156d517835130bfd04eb3b43c04c4"
+        },
+        {
+          "path": "docs/ROADMAP.md",
+          "status": "modified",
+          "blob": "29f563fe29f3093f54f9b2171d35d605964da250",
+          "reference_blob": "d99d76a872dbe8a1376bada695b78715889d230b"
+        },
+        {
+          "path": "docs/SPECIFICATION.md",
+          "status": "modified",
+          "blob": "5f3a5d86f0c2dfccbc765ae6600d3245fd4b7883",
+          "reference_blob": "7b39831c00d4c60955ae95d1c87895031c305d3e"
+        },
+        {
+          "path": "docs/STRATEGY_RANKINGS.md",
+          "status": "modified",
+          "blob": "b287cbfc69472de2da3d8aff54e2837c5bb915f3",
+          "reference_blob": "c50939027e5263222f64131d10309263c7fe7609"
+        },
+        {
+          "path": "docs/VALIDATION_HISTORY.md",
+          "status": "modified",
+          "blob": "a66a5bfada03f83fb50e8eff71e80fc00f5e9ff5",
+          "reference_blob": "41836f46faa24ade52a9efe05a4fab0372ee1bd1"
+        },
+        {
+          "path": "fxii/ai_multiprovider.py",
+          "status": "modified",
+          "blob": "2f6d2aa28a1a94ff469c6a7a7551cb24a1b44c6b",
+          "reference_blob": "2f6d2aa28a1a94ff469c6a7a7551cb24a1b44c6b"
+        },
+        {
+          "path": "fxii/directional_validation.py",
+          "status": "added",
+          "blob": "8c38f9024b681a045ba6276034c159c18257e40d",
+          "reference_blob": "8c38f9024b681a045ba6276034c159c18257e40d"
+        },
+        {
+          "path": "fxii/mesh_research.py",
+          "status": "modified",
+          "blob": "52ad60c7d5b62f8b612bae907acba85c7ffafc73",
+          "reference_blob": "b1f895238f9c06f8f35f28490a112ea0addfca2f"
+        },
+        {
+          "path": "fxii/mesh_validation.py",
+          "status": "added",
+          "blob": "8fe75f5152dfd701dc68111dd06ddc6cfb2fc22b",
+          "reference_blob": "a797acfb1f6697dc23f56462003272ba8d9c11dc"
+        },
+        {
+          "path": "fxii/relative_volume.py",
+          "status": "modified",
+          "blob": "f43d9ea962bc0ed5ab3da10cde3fc0638fa04726",
+          "reference_blob": "f43d9ea962bc0ed5ab3da10cde3fc0638fa04726"
+        },
+        {
+          "path": "fxii/static/index.html",
+          "status": "modified",
+          "blob": "fb92907aac43661c858ee9868f6cbb59eca9c755",
+          "reference_blob": "fa2c50d8cc314458ff216ecef7b1ed55c79ed157"
+        },
+        {
+          "path": "fxii/static/mesh-research.js",
+          "status": "modified",
+          "blob": "1420d90552d5bca045883076642653dc111ec978",
+          "reference_blob": "a430ac3fdcd50cf293aaafcdd57f5b8babad27b3"
+        },
+        {
+          "path": "fxii/strategy_rankings.py",
+          "status": "modified",
+          "blob": "c1a7651baaadf0ce38f8eb05ffc0db252056486a",
+          "reference_blob": "c1a7651baaadf0ce38f8eb05ffc0db252056486a"
+        },
+        {
+          "path": "fxii/webapp.py",
+          "status": "modified",
+          "blob": "a8982e6855eaca531f2b58c0d251231a613c6e9e",
+          "reference_blob": "2f0461a48166640df7d2121729f9c64a121c1f1d"
+        },
+        {
+          "path": "scripts/audit-day16.ps1",
+          "status": "modified",
+          "blob": "e141b63e2aeff399770ebab8b3d7f0c69b694671",
+          "reference_blob": "e42b22b10d94f1ecadc18eb97eb14f44fb301d28"
+        },
+        {
+          "path": "scripts/deploy-audit25-directional.py",
+          "status": "added",
+          "blob": "cbb4720f9772f43053ea5399403685bf6afe8b15",
+          "reference_blob": "cbb4720f9772f43053ea5399403685bf6afe8b15"
+        },
+        {
+          "path": "tests/test_mesh_ui.cjs",
+          "status": "modified",
+          "blob": "ccdbf4c7b2891b55d51ab723cd5dafe99446df2f",
+          "reference_blob": "4d3ea914d6c47fb9a955dbe093d8b47269c133ad"
+        },
+        {
+          "path": "tests/test_mesh_validation.py",
+          "status": "added",
+          "blob": "1c9bc2d1f7ff6f4d6f8b310b391542e72c14e8fa",
+          "reference_blob": "1c9bc2d1f7ff6f4d6f8b310b391542e72c14e8fa"
+        }
+      ]
+    },
+    {
+      "number": 16,
+      "files": [
+        {
+          "path": "docs/dot-research/DFX-001-calendar-exceptions-2025.md",
+          "status": "added",
+          "blob": "c6d646a12dca0c2db9a9f7617c5dea0b2c5aca9f",
+          "reference_blob": "c6d646a12dca0c2db9a9f7617c5dea0b2c5aca9f"
+        },
+        {
+          "path": "docs/dot-research/DFX-001-calendar-feasibility-2026-12-18.md",
+          "status": "added",
+          "blob": "b508e1ac11657848c031436378407d537a3c3dff",
+          "reference_blob": "b508e1ac11657848c031436378407d537a3c3dff"
+        },
+        {
+          "path": "docs/dot-research/DFX-001-historical-controls-2026-12-19.md",
+          "status": "added",
+          "blob": "2986ed7d994f9d67b725c222b3b16de21b701bb6",
+          "reference_blob": "2986ed7d994f9d67b725c222b3b16de21b701bb6"
+        },
+        {
+          "path": "docs/dot-research/DFX-001-treasury-auction-release.md",
+          "status": "added",
+          "blob": "7bc08c3b8a551c05a43c2e0a065051452bda57de",
+          "reference_blob": "7bc08c3b8a551c05a43c2e0a065051452bda57de"
+        },
+        {
+          "path": "docs/dot-research/DFX-001-two-year-controls-2026-12-20.md",
+          "status": "added",
+          "blob": "f8d86b83af47a31c74d97c777a19b53c8fa53630",
+          "reference_blob": "f8d86b83af47a31c74d97c777a19b53c8fa53630"
+        },
+        {
+          "path": "docs/dot-research/JPY-intervention-retrospective-falsification-2026-12-21.md",
+          "status": "added",
+          "blob": "7f27b9937cd14eded95e0c359f3c79c707eab124",
+          "reference_blob": "7f27b9937cd14eded95e0c359f3c79c707eab124"
+        },
+        {
+          "path": "docs/dot-research/OPTION-EXPIRY-RELEASE-data-preflight-2026-12-20.md",
+          "status": "added",
+          "blob": "8aaefac4a32c5e54dce593b20d0c6641d3e7469d",
+          "reference_blob": "8aaefac4a32c5e54dce593b20d0c6641d3e7469d"
+        }
+      ]
+    },
+    {
+      "number": 14,
+      "files": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "status": "modified",
+          "blob": "f2db529fb1aa372906719e2f3f6914a34faf732c",
+          "reference_blob": "96ba4e76406964be8e4c6925233439e0cfc2bd8a"
+        },
+        {
+          "path": "README.md",
+          "status": "modified",
+          "blob": "997653c2273f7386854b0f3d04207900ae37e1e5",
+          "reference_blob": "f093eaea595796a388e159ac48c73f50fb9e1178"
+        },
+        {
+          "path": "docs/CHANGELOG.md",
+          "status": "modified",
+          "blob": "d968246403e6c5507c00edfcc5ce56b3e3096d09",
+          "reference_blob": "eb041eab6ff0cab560ca1a73004d9cf0f927d35f"
+        },
+        {
+          "path": "docs/SPECIFICATION.md",
+          "status": "modified",
+          "blob": "b3a34f39c5e3918b3410d485d07a1a3cc8d7c907",
+          "reference_blob": "7b39831c00d4c60955ae95d1c87895031c305d3e"
+        },
+        {
+          "path": "docs/free-ai-research.md",
+          "status": "modified",
+          "blob": "4d2af70284ab91a26514308ccd935ff1db322942",
+          "reference_blob": "4d2af70284ab91a26514308ccd935ff1db322942"
+        },
+        {
+          "path": "fxii/ai_multiprovider.py",
+          "status": "modified",
+          "blob": "07140da5088e4760a3855990118d16b81972a966",
+          "reference_blob": "2f6d2aa28a1a94ff469c6a7a7551cb24a1b44c6b"
+        },
+        {
+          "path": "fxii/free_ai_evaluation.py",
+          "status": "added",
+          "blob": "cbf2fce45024c6d517177b3200730cd7d2ed802f",
+          "reference_blob": "92d2f99f962b288c8447289d9c3ccccea6f16877"
+        },
+        {
+          "path": "fxii/nextgen_research.py",
+          "status": "modified",
+          "blob": "6099db3617479b5823c8dfa497342d66ebb28392",
+          "reference_blob": "2fd729f2d3b5f8e8d6e27a31945ba9a97597f4c7"
+        },
+        {
+          "path": "fxii/static/index.html",
+          "status": "modified",
+          "blob": "5d19ebc68136b813a52b7e07706c79182f1c9271",
+          "reference_blob": "fa2c50d8cc314458ff216ecef7b1ed55c79ed157"
+        },
+        {
+          "path": "fxii/static/multi-ai.js",
+          "status": "modified",
+          "blob": "ab95c3019bc134ce5a251aa3dbffff223b62196c",
+          "reference_blob": "d20a75bcbd463486ece7835e98cb7e6094d41886"
+        },
+        {
+          "path": "fxii/webapp.py",
+          "status": "modified",
+          "blob": "d9a5a32bdf13e55474eb492790fcd291ef8d4ff9",
+          "reference_blob": "2f0461a48166640df7d2121729f9c64a121c1f1d"
+        },
+        {
+          "path": "tests/test_free_ai_evaluation.py",
+          "status": "added",
+          "blob": "72291e95cffb2d95daa7dea01e595d0700e58a15",
+          "reference_blob": "72291e95cffb2d95daa7dea01e595d0700e58a15"
+        },
+        {
+          "path": "tests/test_multi_ai_ui.cjs",
+          "status": "added",
+          "blob": "ec9f1d8a68be9269fbf8c861f9217dfb4af1f2ce",
+          "reference_blob": "ec9f1d8a68be9269fbf8c861f9217dfb4af1f2ce"
+        }
+      ]
+    }
+  ]
+}

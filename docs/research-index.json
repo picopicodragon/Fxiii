@@ -1,0 +1,471 @@
+[
+  {
+    "source": "docs/AI_PROVIDER_REPAIR.md",
+    "blob": "77459eb319935f4c16329126f41abf359b3b5a5f",
+    "title": "OpenAI / Cloudflare / OpenRouter recovery (2026-12-18 JST)",
+    "doi": []
+  },
+  {
+    "source": "docs/ASTRA_LIMITED.md",
+    "blob": "0643188e59a94f59c7c47ab1338bb31c1343bc5a",
+    "title": "GPT-6.3 Astra 限定研究 V1 — 2026-12-14 JST",
+    "doi": []
+  },
+  {
+    "source": "docs/AUDIT_20261221.md",
+    "blob": "905c3645394dd18ef3f830912fec954e73108df3",
+    "title": "2026-12-21 forward audit follow-up (research only)",
+    "doi": []
+  },
+  {
+    "source": "docs/AUDIT_20261221_PM.md",
+    "blob": "6ca8303baca20a3b2afdf4781089cad502e77cf6",
+    "title": "2026-12-21 15:00 / 16:07 フォワード監査後の改修",
+    "doi": []
+  },
+  {
+    "source": "docs/AUDIT_20261222_RELATIVE_VOLUME.md",
+    "blob": "e481fdd4448e3da93fd7a1376d571e2150b1f4d6",
+    "title": "2026-12-22 フォワード監査・相対強弱×ティック活動量の研究拡張",
+    "doi": []
+  },
+  {
+    "source": "docs/AUDIT_20261223_EDGE_EVIDENCE.md",
+    "blob": "0c9c031e73178934acb723ed73a79b4128d0f897",
+    "title": "2026-12-23 統合研究・期待値評価",
+    "doi": []
+  },
+  {
+    "source": "docs/AUDIT_20261225_DIRECTIONAL_RESEARCH.md",
+    "blob": "5ccad36c609668bdb9f90cd7cf0f15c4fa3fe735",
+    "title": "12/25 interim-audit remediation — prospective directional research and mesh validation",
+    "doi": [
+      "10.1257/jel.51.4.1063"
+    ]
+  },
+  {
+    "source": "docs/CHANGELOG.md",
+    "blob": "eb041eab6ff0cab560ca1a73004d9cf0f927d35f",
+    "title": "Fx_II 変更履歴（引継ぎ用）",
+    "doi": []
+  },
+  {
+    "source": "docs/CME_RECOVERY.md",
+    "blob": "bc597b8494c754ab4ceb530eacdd897ad05dc996",
+    "title": "CME authorized-source recovery (2026-12-15 JST)",
+    "doi": []
+  },
+  {
+    "source": "docs/CURRENT_STATUS.md",
+    "blob": "d8d25bab2a622082bb470481d65520bde2fb0482",
+    "title": "Fx_II 現行状態",
+    "doi": []
+  },
+  {
+    "source": "docs/DAY16_RECOVERY.md",
+    "blob": "f668730ed4ffaa7568f3008b732348a74e000c73",
+    "title": "2026-12-14 13:05 再監査対応（研究専用）",
+    "doi": []
+  },
+  {
+    "source": "docs/DAY16_REMEDIATION.md",
+    "blob": "bae12925f04a31db8eac395924d80b9af81b64de",
+    "title": "2026-12-14 第16日途中監査・改修仕様",
+    "doi": []
+  },
+  {
+    "source": "docs/DAY16_RESEARCH_V2.md",
+    "blob": "fb4702ca4f4a914fa9f50140f7bdb2c89d104b34",
+    "title": "2026-12-16 途中監査対応 — research v2",
+    "doi": []
+  },
+  {
+    "source": "docs/DOT_DISCOVERY_HANDOFF.md",
+    "blob": "a148c3bf43bf2187f9c63af2a1c5fd0ce70d3784",
+    "title": "Independent discovery brief for dot / scheduled research",
+    "doi": []
+  },
+  {
+    "source": "docs/EDGE_STUDY.md",
+    "blob": "491cbcae4d45656d0589de12ec3d5d9fa6bd625a",
+    "title": "EDGE — 売買原理・入口と出口の検証（2026-12-17）",
+    "doi": []
+  },
+  {
+    "source": "docs/ENTRY_TIMING_RESEARCH.md",
+    "blob": "bfa9f48a67e5abad4dcf2adae01dae25a75611ca",
+    "title": "Entry timing research — 2026-12-24 audit follow-up",
+    "doi": []
+  },
+  {
+    "source": "docs/EXIT_RESEARCH_V2.md",
+    "blob": "7aca539494af6e776e357e909d2e3e97accd4a06",
+    "title": "前向き決済比較 V2（非発注）",
+    "doi": []
+  },
+  {
+    "source": "docs/FREQUENCY_FOCUS.md",
+    "blob": "ec8a806ffdcfc23f0f335ba951445f7e7d12142d",
+    "title": "重点4戦略・頻度改善研究 v1",
+    "doi": []
+  },
+  {
+    "source": "docs/FREQUENCY_RESEARCH.md",
+    "blob": "3c2ceff193269b2d406341ce8f73edaf3c9a3632",
+    "title": "売買機会頻度研究 v1（2026-12-15）",
+    "doi": []
+  },
+  {
+    "source": "docs/GMAIL_HEARTBEAT.md",
+    "blob": "8a432566039a2956c53c63d6562f9870a65a4a8c",
+    "title": "Gmail動作確認通知",
+    "doi": []
+  },
+  {
+    "source": "docs/GROQ_SDK.md",
+    "blob": "71a4c341f3b4a56285c4d54c895a7567ae39ad27",
+    "title": "Groq official SDK — 2026-12-15 JST",
+    "doi": []
+  },
+  {
+    "source": "docs/G_FUND_NO_TIME.md",
+    "blob": "d31d12c2e26da3b4339f5696aba48b6c662c7b1d",
+    "title": "G_FUND：期限なしTR-20の同一建値比較",
+    "doi": []
+  },
+  {
+    "source": "docs/HANDOVER.md",
+    "blob": "c494a3705f0a1f31b1c30d15384f5cf0f0667c49",
+    "title": "Fx_II 最新引継ぎ",
+    "doi": []
+  },
+  {
+    "source": "docs/INDEPENDENT_STRATEGIES.md",
+    "blob": "7bbb86c8d8f067200bf72b1db0ae64f77a1ca73f",
+    "title": "独立収益原理研究 v1",
+    "doi": []
+  },
+  {
+    "source": "docs/MARKET_MOOD.md",
+    "blob": "b2cefde698f016a445a257af06b3d80c8dfbb1ea",
+    "title": "相場雰囲気（価格形状の方向感）",
+    "doi": []
+  },
+  {
+    "source": "docs/MARKET_UNIVERSE.md",
+    "blob": "0fa61363615571f7108b596514147406249a4582",
+    "title": "市場監視拡張・相対強弱研究",
+    "doi": []
+  },
+  {
+    "source": "docs/MESH_RESEARCH.md",
+    "blob": "2eea4b312e1e35adf1cadd996b5f986745537349",
+    "title": "統合メッシュ研究 v1（2026-12-24）",
+    "doi": []
+  },
+  {
+    "source": "docs/MULTISCALE_PULLBACK.md",
+    "blob": "a30b9be959c9cac60f877da404d4661d9d47a4cb",
+    "title": "F_PULLBACK 多時間軸研究 v1（2026-12-15）",
+    "doi": []
+  },
+  {
+    "source": "docs/NEW_CHAT_HANDOVER.md",
+    "blob": "7147dab97bb156d517835130bfd04eb3b43c04c4",
+    "title": "新しいチャットへの引継ぎ方法",
+    "doi": []
+  },
+  {
+    "source": "docs/NEXTGEN_GRAPH_UI.md",
+    "blob": "ce1031b4c74fbc389b8e3a2e486eeb2e1a1abf86",
+    "title": "統合戦略研究の表とグラフ",
+    "doi": []
+  },
+  {
+    "source": "docs/OPENAI_RECOVERY.md",
+    "blob": "489cf84d633a7ee25c6a19c3e7f3f6a84022d7f8",
+    "title": "OpenAI authentication recovery (2026-12-18 JST)",
+    "doi": []
+  },
+  {
+    "source": "docs/OPENROUTER_RESILIENCE.md",
+    "blob": "b709f226f011ff378c82106cb3041d09743f5c95",
+    "title": "OpenRouter free-only resilience (2026-12-15 JST)",
+    "doi": []
+  },
+  {
+    "source": "docs/OPPORTUNITY_REGIME_RESEARCH.md",
+    "blob": "84334acfbc945539439bb76d9fd65298e0c28dd4",
+    "title": "Prospective opportunity, selection and regime research (2026-12-23)",
+    "doi": []
+  },
+  {
+    "source": "docs/PAID_HOLIDAY_POLICY.md",
+    "blob": "1b0f10d01dec86203cfd3edc554491e13c16a5ec",
+    "title": "Paid market-session policy (2026-12-18 JST)",
+    "doi": []
+  },
+  {
+    "source": "docs/PULLBACK_AI_ANCHOR.md",
+    "blob": "37e7cbb610f31be511983aede72b2e402a7339ad",
+    "title": "AI大局PULLBACK（対照付き・非発注）",
+    "doi": []
+  },
+  {
+    "source": "docs/PULLBACK_RISK_COMPARISON.md",
+    "blob": "d708bce387194462394f674e7fd0d66f1fa6f72c",
+    "title": "PULLBACK 非発注リスク条件比較 v1",
+    "doi": []
+  },
+  {
+    "source": "docs/PULLBACK_ROLE_MATRIX.md",
+    "blob": "db64d9c6dcaacbd598aabe3c88dd7b9dccf2dc56",
+    "title": "PULLBACK：AIトレンドと価格大局の役割比較",
+    "doi": []
+  },
+  {
+    "source": "docs/RESEARCH_GUARD.md",
+    "blob": "b51625c645bd101e6385abb02d6788196313d67a",
+    "title": "2026-12-14 戦略健全性・損益分解・独立研究（guard-v1）",
+    "doi": []
+  },
+  {
+    "source": "docs/RESEARCH_INTEGRITY.md",
+    "blob": "1a718a1d0bc1987d77a0307dcda20371f91b6ba6",
+    "title": "Research integrity v1 — 2026-12-14 JST",
+    "doi": []
+  },
+  {
+    "source": "docs/RESEARCH_LIFECYCLE.md",
+    "blob": "46089b946aeef0b94b2140dfc7088379da53c1b6",
+    "title": "Research lifecycle and cost-aware mechanisms (2026-12-18)",
+    "doi": []
+  },
+  {
+    "source": "docs/ROADMAP.md",
+    "blob": "d99d76a872dbe8a1376bada695b78715889d230b",
+    "title": "Fx_II 改修計画・要求台帳",
+    "doi": []
+  },
+  {
+    "source": "docs/RRL_RESEARCH.md",
+    "blob": "ab9ea278c39fe11c55480f530c4300d98e0635d2",
+    "title": "RRL direct-reward research (2026-12-25)",
+    "doi": [
+      "10.1109/72.935097"
+    ]
+  },
+  {
+    "source": "docs/SERVICE_HEALTH.md",
+    "blob": "724a354d37025230303f562533924a2ddb069b2a",
+    "title": "AI・情報サービス稼働状況 (service-health-v1)",
+    "doi": []
+  },
+  {
+    "source": "docs/SHARED_PAID_BUDGET.md",
+    "blob": "8be2bc279dac2ab1800489dea55a6cba51bb387d",
+    "title": "Shared paid AI budget",
+    "doi": []
+  },
+  {
+    "source": "docs/SPECIFICATION.md",
+    "blob": "7b39831c00d4c60955ae95d1c87895031c305d3e",
+    "title": "Fx_II 仕様詳細",
+    "doi": []
+  },
+  {
+    "source": "docs/STRATEGY_RANKINGS.md",
+    "blob": "c50939027e5263222f64131d10309263c7fe7609",
+    "title": "戦略ランキング（strategy-rankings-v1）",
+    "doi": []
+  },
+  {
+    "source": "docs/STRUCTURED_RESPONSE.md",
+    "blob": "1288a7301bc6c816f872a654ea2f0115621956ce",
+    "title": "Gemini / Cloudflare structured response resilience (2026-12-15 JST)",
+    "doi": []
+  },
+  {
+    "source": "docs/UI_WORKSPACE.md",
+    "blob": "3321dda54b8b305758b3ae48865eaa8d8b5a6ba8",
+    "title": "Fx_II Research Workspace（workspace-v2）",
+    "doi": []
+  },
+  {
+    "source": "docs/UNIFIED_PORTFOLIO.md",
+    "blob": "cc00ebcf153ec45ecef63c446aacacca9151a060",
+    "title": "Unified strategy research v2 / portfolio v1 — 2026-12-15 JST",
+    "doi": []
+  },
+  {
+    "source": "docs/UNIFIED_RESEARCH.md",
+    "blob": "aae79f64e3fd0e9e95fd2782cf4d6f5842158b6b",
+    "title": "Integrated strategy research — unified-research-v1 (2026-12-15 JST)",
+    "doi": []
+  },
+  {
+    "source": "docs/VALIDATION_HISTORY.md",
+    "blob": "41836f46faa24ade52a9efe05a4fab0372ee1bd1",
+    "title": "Fx_II 評価・検証履歴",
+    "doi": []
+  },
+  {
+    "source": "docs/VOLUME_RESEARCH.md",
+    "blob": "d28c0fb3dadf96a81336a3866bf5822d701ccf1d",
+    "title": "出来高独立戦略研究 v1（2026-12-15）",
+    "doi": []
+  },
+  {
+    "source": "docs/ai-disagreement-research.md",
+    "blob": "61f948cf1899062ec030aa92afa05294a87127b5",
+    "title": "AI方向乖離・取引機会拡大研究",
+    "doi": []
+  },
+  {
+    "source": "docs/ai-quality-phase2.md",
+    "blob": "cd588b0bdf5ff848172511ae1976190a0d37eaa2",
+    "title": "AI Quality Phase II",
+    "doi": []
+  },
+  {
+    "source": "docs/autonomous-research-lab.md",
+    "blob": "c21cb6d08635dcb0a06f7bd1351f00993c80b088",
+    "title": "Fx_II 自律研究ラボ v1 (2026-12-08 JST)",
+    "doi": [
+      "10.1093/rfs/hhv059",
+      "10.3905/jpm.2014.40.5.094"
+    ]
+  },
+  {
+    "source": "docs/chart-timeline.md",
+    "blob": "da8d6cb33f1fdd304c150b741f29979283e56a51",
+    "title": "Chart and analysis timeline (display only)",
+    "doi": []
+  },
+  {
+    "source": "docs/day13-completion.md",
+    "blob": "1397fe1f0e7b3bce0671c1def8209a7eda438b5f",
+    "title": "2026-12-11 第13日残存研究改修",
+    "doi": []
+  },
+  {
+    "source": "docs/day13-extension.md",
+    "blob": "03bba7d0a8653573a1cc82c3ce55463951fa7d00",
+    "title": "第13日追加改修 2026-12-11",
+    "doi": []
+  },
+  {
+    "source": "docs/day13-research-upgrade.md",
+    "blob": "1b8e7166d5acd4d6a34de49799e8c12542bf65c5",
+    "title": "第13日監査改修 v0.5.2",
+    "doi": []
+  },
+  {
+    "source": "docs/dot-research/DFX-001-calendar-exceptions-2025.md",
+    "blob": "c6d646a12dca0c2db9a9f7617c5dea0b2c5aca9f",
+    "title": "DFX-001｜2025年に広げる前の暦チェック",
+    "doi": []
+  },
+  {
+    "source": "docs/dot-research/DFX-001-calendar-feasibility-2026-12-18.md",
+    "blob": "b508e1ac11657848c031436378407d537a3c3dff",
+    "title": "DFX-001 暦の実現可能性監査（2026-12-18 JST）",
+    "doi": []
+  },
+  {
+    "source": "docs/dot-research/DFX-001-historical-controls-2026-12-19.md",
+    "blob": "2986ed7d994f9d67b725c222b3b16de21b701bb6",
+    "title": "DFX-001｜2026年の同種対照カバレッジ（2026-12-19 JST）",
+    "doi": []
+  },
+  {
+    "source": "docs/dot-research/DFX-001-treasury-auction-release.md",
+    "blob": "7bc08c3b8a551c05a43c2e0a065051452bda57de",
+    "title": "DFX-001｜米国債入札の翌営業日、重要指標発表前のドル需給",
+    "doi": []
+  },
+  {
+    "source": "docs/dot-research/DFX-001-two-year-controls-2026-12-20.md",
+    "blob": "f8d86b83af47a31c74d97c777a19b53c8fa53630",
+    "title": "DFX-001｜2025–2026年の同種対照（2026-12-20 JST）",
+    "doi": []
+  },
+  {
+    "source": "docs/dot-research/JPY-intervention-retrospective-falsification-2026-12-21.md",
+    "blob": "7f27b9937cd14eded95e0c359f3c79c707eab124",
+    "title": "円買い介入の事後ラベル：既存戦略の独立反証（2026-12-21）",
+    "doi": []
+  },
+  {
+    "source": "docs/dot-research/OPTION-EXPIRY-RELEASE-data-preflight-2026-12-20.md",
+    "blob": "8aaefac4a32c5e54dce593b20d0c6641d3e7469d",
+    "title": "OPTION_EXPIRY_RELEASE: 公開データの事前点検（2026-12-20）",
+    "doi": []
+  },
+  {
+    "source": "docs/free-ai-research.md",
+    "blob": "4d2af70284ab91a26514308ccd935ff1db322942",
+    "title": "Free AI research integration (2026-12-12)",
+    "doi": []
+  },
+  {
+    "source": "docs/interim-audit-20261209.md",
+    "blob": "3b2c25b8b54d05ed08d27a36a43bd567b1a9d02b",
+    "title": "2026-12-09 途中監査改修",
+    "doi": []
+  },
+  {
+    "source": "docs/nextgen-models.md",
+    "blob": "f9e785e5b6697c5f3eb1092b97fafb903b0b76cc",
+    "title": "次世代研究：TimesFM・TA-Lib 統合 (2026-12-08)",
+    "doi": []
+  },
+  {
+    "source": "docs/nextgen-research.md",
+    "blob": "3393b9a51d9c3073e75dc06697e0ba4a45267e64",
+    "title": "次世代 Fx_II 研究基盤 v1（2026-12-08）",
+    "doi": []
+  },
+  {
+    "source": "docs/notification-policy.md",
+    "blob": "7843ba56dca6f09f0562ef9141ea3cb263012d37",
+    "title": "Notification policy (Gmail-first)",
+    "doi": []
+  },
+  {
+    "source": "docs/official-swap-audit.md",
+    "blob": "bfae2a277e06ab8c24163460b8f977a25761bbc3",
+    "title": "Official swap source audit (staging only)",
+    "doi": []
+  },
+  {
+    "source": "docs/polymarket.md",
+    "blob": "a9233e6fbc4589d9305a255be871a5ebfaa479b5",
+    "title": "Polymarket 市場期待研究 v1 (2026-12-08 JST)",
+    "doi": []
+  },
+  {
+    "source": "docs/strategy-research.md",
+    "blob": "a40594bd099482fb00a34f7bd7f787f4c7437053",
+    "title": "Four-strategy research, phase 1",
+    "doi": []
+  },
+  {
+    "source": "docs/v0.2.0.md",
+    "blob": "94e654040bf36535a529bc74d0fff0411708841f",
+    "title": "v0.2 research and audit update",
+    "doi": []
+  },
+  {
+    "source": "docs/v0.3.0.md",
+    "blob": "8d170d28f87989754b5328d64d23f6b7f249b5f8",
+    "title": "v0.3.0 phase 1: read-only observation",
+    "doi": []
+  },
+  {
+    "source": "docs/v0.4.0.md",
+    "blob": "56275ddd4a7db126e058c37f68e4cea40f63783f",
+    "title": "v0.4.0 development",
+    "doi": []
+  }
+]

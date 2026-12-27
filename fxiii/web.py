@@ -1,0 +1,75 @@
+"""localhost 上の新規研究ダッシュボード。発注/API送信はなし。"""
+import argparse,json,os,secrets
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from .journal import Journal
+from .research import ResearchLedger
+from .registry import catalog,native_mapping
+from .contracts import ModelSettings
+
+def runtime_home():
+    return Path(os.environ.get("LOCALAPPDATA",str(Path.home()))) / "Fxiii"
+
+def make_server(root,port=8766,archive=None):
+    root=Path(root);root.mkdir(parents=True,exist_ok=True)
+    j=Journal(root/"journal.sqlite3");r=ResearchLedger(root/"mesh.sqlite3");r.tick()
+    token=secrets.token_urlsafe(32)
+    settings_path=root/"models.local.json"
+    def read_settings():
+        if settings_path.exists():
+            raw=json.loads(settings_path.read_text(encoding="utf-8"))
+            result={k:vars(ModelSettings(**raw[k])) for k in ("L1","L2","L3")}
+            # Only inert configuration in this build.
+            if any(x["enabled"] for x in result.values()):raise ValueError("provider_disabled")
+            return result
+        return {k:vars(ModelSettings("not-configured",t)) for k,t in (("L1",7200),("L2",300),("L3",3600))}
+    class Handler(BaseHTTPRequestHandler):
+        def allowed(self):
+            return self.headers.get("Host") in (f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}")
+        def respond(self,data,status=200,kind="application/json; charset=utf-8"):
+            self.send_response(status);self.send_header("Content-Type",kind);self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff");self.send_header("X-Frame-Options","DENY");self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'");self.send_header("Content-Length",str(len(data)));self.end_headers();self.wfile.write(data)
+        def data(self,value,status=200):
+            self.respond(json.dumps(value,ensure_ascii=False,allow_nan=False).encode(),status)
+        def do_GET(self):
+            if not self.allowed():return self.data({"error":"invalid_host"},403)
+            if self.path in ("/","/app.js","/style.css"):
+                filename={"/":"index.html","/app.js":"app.js","/style.css":"style.css"}[self.path]
+                payload=(Path(__file__).parent/"static"/filename).read_text(encoding="utf-8")
+                if filename=="index.html":payload=payload.replace("__CSRF__",token)
+                return self.respond(payload.encode(),kind={".html":"text/html",".js":"text/javascript",".css":"text/css"}[Path(filename).suffix]+"; charset=utf-8")
+            if self.path=="/api/overview":
+                try:
+                    archived=None
+                    if archive is not None:
+                        path=Path(archive)/"audit-summary.json"
+                        if path.exists():archived=json.loads(path.read_text(encoding="utf-8"))
+                    return self.data({"mode":"research_only","dispatch":False,"account":None,"risk":"not_connected",
+                        "catalog":catalog(),"legacy_mapping":native_mapping(),"research":r.report(),"journal":j.view(),"settings":read_settings(),"archive":archived})
+                except (OSError,ValueError,KeyError):return self.data({"error":"local_data_invalid","dispatch":False},500)
+            return self.data({"error":"not_found"},404)
+        def do_POST(self):
+            if not self.allowed() or self.headers.get("Origin") not in (f"http://127.0.0.1:{self.server.server_port}",f"http://localhost:{self.server.server_port}") or not secrets.compare_digest(self.headers.get("X-Fxiii-CSRF",""), token):
+                return self.data({"error":"forbidden"},403)
+            if self.path=="/api/emergency-stop":
+                j.latch();return self.data({"emergency":True,"dispatch":False})
+            if self.path=="/api/settings":
+                try:
+                    size=int(self.headers.get("Content-Length","0"))
+                    if not 0<size<=8192:raise ValueError()
+                    raw=json.loads(self.rfile.read(size))
+                    if set(raw)!={"L1","L2","L3"}:raise ValueError()
+                    vals={k:vars(ModelSettings(**x)) for k,x in raw.items()}
+                    if any(x["enabled"] for x in vals.values()):raise ValueError()
+                    temp=settings_path.with_suffix(".tmp")
+                    temp.write_text(json.dumps(vals,ensure_ascii=False),encoding="utf-8");temp.replace(settings_path)
+                    return self.data(vals)
+                except (OSError,ValueError,TypeError,KeyError):return self.data({"error":"invalid_settings"},400)
+            return self.data({"error":"not_found"},404)
+    return ThreadingHTTPServer(("127.0.0.1",port),Handler)
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument("--home",type=Path,default=runtime_home());p.add_argument("--port",type=int,default=8766);p.add_argument("--archive",type=Path)
+    args=p.parse_args();server=make_server(args.home,args.port,args.archive)
+    print(f"FXIII_READY http://127.0.0.1:{server.server_port} RESEARCH_ONLY",flush=True)
+    server.serve_forever()
+if __name__=="__main__":main()
