@@ -16,3 +16,7 @@ config.local.json
 token*
 *.key
 *.pem
+*.local.json
+mesh-lineage-share.json
+derived-registry/
+derived-replay/

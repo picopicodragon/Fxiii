@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS mesh_events(account INTEGER,server TEXT,symbol TEXT,s
  sources TEXT,features TEXT,selectors TEXT,policy_evidence TEXT,atr REAL,received_at REAL NOT NULL,
  outcome TEXT,known_at REAL,long_outcome TEXT,long_known_at REAL,
  PRIMARY KEY(account,server,symbol,side,at,horizon));
+CREATE TABLE IF NOT EXISTS derived_evaluations(observation_id TEXT,decision_at REAL,symbol TEXT,source TEXT,input TEXT,result TEXT,
+ PRIMARY KEY(observation_id,source));
 CREATE TABLE IF NOT EXISTS native_evaluations(observation_id TEXT,decision_at REAL,symbol TEXT,side TEXT,book TEXT,input TEXT,result TEXT,
  PRIMARY KEY(observation_id,side,book));
 """
@@ -28,9 +30,9 @@ class ResearchLedger:
         finally: db.close()
     def tick(self,now=None):
         with self.db() as db:v.step(db,self.key,time.time() if now is None else now)
-    def register(self,config,now=None):
+    def register(self,config,now=None,*,_dynamic=()):
         now=time.time() if now is None else now
-        validate_config(config)
+        validate_config(config,dynamic=_dynamic)
         with self.db() as db:
             v.initialize(db,self.key,now)
             existing=db.execute("SELECT id FROM mv_candidates WHERE account=? AND server=? AND cohort='forward' AND config=?",(*self.key,m.encode(config))).fetchone()
@@ -47,10 +49,57 @@ class ResearchLedger:
         for k in ("sources","features","selectors","policy_evidence"):
             require(isinstance(row.get(k),dict),"missing:"+k)
         require(bool(row["sources"]),"no_direction_evidence")
+        require(not any(k.startswith(("recorded/risk/","source/risk/","source/derived/")) or v.get("counterfactual") is True for k,v in row["sources"].items()),"isolated_or_derived_source_requires_dedicated_gateway")
         payload=[*self.key,row["symbol"],row["side"],at,horizon,*[m.encode(row[k]) for k in ("sources","features","selectors","policy_evidence")],atr,received]
         with self.db() as db:
             v.initialize(db,self.key,now)
             db.execute("INSERT INTO mesh_events(account,server,symbol,side,at,horizon,sources,features,selectors,policy_evidence,atr,received_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",payload)
+    def register_derived(self, old, config, now, rule_map=None):
+        from .derived.registry import placement
+        p=placement(old,rule_map or {})
+        require(p["state"] in ("formula","formula_needs_incumbent") and not p["counterfactual"],"unavailable_or_isolated_source")
+        direction="source/derived/"+p["research_key"]
+        require(config.get("direction")==direction,"derived_direction_mismatch")
+        return self.register(config,now,_dynamic=(direction,))
+
+    def capture_derived(self,evidence,modules,now,atr,rule_map=None):
+        """研究式と観測を記録し、明示登録済み非反事実候補だけ共通仮想経路へ接続。
+        入力の取得元は別の時点証拠アダプターで検証必須。旧再生CLIからは呼ばない。
+        """
+        from dataclasses import asdict
+        from .derived.evaluate import evaluate, valid_origin
+        from .derived.registry import placement
+        require(valid_origin(evidence.get("observed_at"),now,120) and finite(atr) and atr>0,"invalid_derived_observation")
+        require(pair(evidence.get("symbol")) and isinstance(evidence.get("observation_id"),str) and bool(evidence["observation_id"]),"invalid_derived_identity")
+        require(evidence.get("evidence_class")=="prospective_observation","archive_not_forward")
+        ids=tuple(modules);require(len(ids)==len(set(ids)),"duplicate_source")
+        payload=m.encode(evidence)
+        records=[evaluate(old,evidence,now,rule_map) for old in ids]
+        groups={}
+        with self.db() as db:
+            v.initialize(db,self.key,now)
+            active={m.decode(r[0])["direction"] for r in db.execute("SELECT config FROM mv_candidates WHERE account=? AND server=? AND cohort='forward' AND state!='parked'",self.key)}
+            for result in records:
+                db.execute("INSERT INTO derived_evaluations VALUES(?,?,?,?,?,?)",(evidence["observation_id"],now,evidence["symbol"],result.source,payload,m.encode(asdict(result))))
+                p=placement(result.source,rule_map or {})
+                tag="source/derived/"+p["research_key"]
+                if result.counterfactual or tag not in active or result.status!="enter":continue
+                if not 180<=result.horizon_seconds<=604800:continue
+                groups.setdefault((result.side,result.horizon_seconds),{})[tag]={"decision":"accepted","reason":result.reason,"research_only":True}
+            for (side,horizon),sources in groups.items():
+                q=evidence["quote"];mid=(q["bid"]+q["ask"])/2
+                # No fabricated regime/selector/carry data. Shared path settles from later actual quotes.
+                features={"atr_bp":atr/mid*10000}
+                selectors={"spread_bp":(q["ask"]-q["bid"])/mid*10000}
+                old=db.execute("SELECT sources,outcome FROM mesh_events WHERE account=? AND server=? AND symbol=? AND side=? AND at=? AND horizon=?",(*self.key,evidence["symbol"],side,now,horizon)).fetchone()
+                if old:
+                    require(old["outcome"] is None,"derived_path_already_settled")
+                    merged=m.decode(old["sources"]);require(not set(merged)&set(sources),"duplicate_derived_path");merged.update(sources)
+                    db.execute("UPDATE mesh_events SET sources=? WHERE account=? AND server=? AND symbol=? AND side=? AND at=? AND horizon=?",(m.encode(merged),*self.key,evidence["symbol"],side,now,horizon))
+                else:
+                    db.execute("INSERT INTO mesh_events(account,server,symbol,side,at,horizon,sources,features,selectors,policy_evidence,atr,received_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(*self.key,evidence["symbol"],side,now,horizon,m.encode(sources),m.encode(features),m.encode(selectors),m.encode({}),atr,now))
+        return {"evaluations":[asdict(r) for r in records],"mesh_paths":len(groups),"execution":False}
+
     def capture_native(self, obs, p, ctx, contract, limits_by_book, reference, conversion,
                        settings, now, *, prior=None, model=None, anchor=None, adaptive_samples=()):
         """研究専用の12戦略×両方向の時点評価。過去入力の再投入不可。
@@ -126,5 +175,6 @@ class ResearchLedger:
             # Separate carry-only descriptive ranking; no unknown carry as zero.
             rank["nominal_carry"]=[r["id"] for r in sorted((r for r in rows if r["cohort"]=="forward" and r["state"]!="parked" and r["carry"] is not None),key=lambda r:(-r["carry"],r["id"]))]
             return {"candidates":rows,"dirty_days":dirty,"rankings":rank,"events":db.execute("SELECT COUNT(*) FROM mesh_events").fetchone()[0],"execution":False,
+                    "derived_evaluations":db.execute("SELECT COUNT(*) FROM derived_evaluations").fetchone()[0],
                     "native_evaluations":db.execute("SELECT COUNT(*) FROM native_evaluations").fetchone()[0],
                     "history":[{"day":r["day"],"id":r["id"],"at":r["at"],"data":m.decode(r["data"])} for r in db.execute("SELECT day,id,at,data FROM mv_history WHERE account=? AND server=? ORDER BY day,id",self.key)]}

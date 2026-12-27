@@ -50,3 +50,11 @@ Windowsの `scripts/inspect-windows.ps1` は候補EAとプロセス、DB件数�
 補足: execution_plan.research_plan/_size_plan、settlement_audit.settlement_scenario、demo_rank.scenario、quality_phase2の純粋関数を移植。profit_trailingの未時限・仮説出口とdisagreement PRE、exit_research_v2 PARTIALの半量評価を研究専用経路へ。旧EA・注文コード・旧DBアクセスの移植はしない。入力側の閉足時刻/根拠/取得時刻を厳格化したため、旧観測と無条件で同一になることは主張しない。L_ADAPTIVEには新たに前向き証跡を渡さなければ選択しない。合成入力の候補式試験は12戦略全て通過、旧実測データでの完全同等性は未検証。旧固有出口・ロットの純粋計算と共通mesh bp比較は別の評価対象。
 
 動的系譜: lineageは旧mesh_modulesの実キーとmesh_events.sourcesの実出現・判定を照合し、旧mv_candidatesとnextgen.rulesの全IDを旧閲覧区分と突合する。旧read_sourcesのrecorded/、source/{universe,relative_volume,edge,exit_v2,independent,unified,forecast,rrl}/をそのまま保持し、未知接頭辞も破棄しない。追加で245表のうちstrategy/book/rule/module/family/variant列の実値グループを口座区分別に保存。列をまたぐ件数は重複を含む、独立戦略数とはしない。アーカイブに存在したIDをそのまま新実行能力とは扱わない。新規実装のsource/native/は旧登録と別。派生戦略生成の全数学、旧個別成績の再実行、実AI供給、バックテストはまだ未完。
+
+## v0.3.0 派生系譜の配置照合
+参照元は multiscale_pullback.py、pullback_ai_anchor.py、pullback_role_matrix.py、market_mood.py、pullback_risk_comparison.py、risk_experiment.py、frequency_research.py、frequency_focus.py、volume_research.py、relative_volume.py、independent_strategies.py、nextgen_research.py、nextgen_models.py、market_universe.py、edge_signals.py、new_mechanisms.py。各純粋関数の由来をモジュール冒頭に残した。DB、旧アカウント、実測識別子を公的リポジトリに転載しない。ローカルレジストリへの配置は実行許可と別。
+- 過去の候補/ルール/方向IDをハッシュ照合し、候補構成やルール定義が同じでも口座別登録履歴は保持。
+- 旧リスク緩和は仮説比較としてのみ移植し、共有メッシュへの新規参加を明示拒否。
+- 旧式を使うが現行の時点/費用/証拠契約によりより狭い条件で欠測を返す場合がある。旧の固有出口・実験予約・外部データ採取・評価方法完全同等性を保証しない。
+- 旧edgeの既存候補由来/費用・逆方向・見送り対照、exit_v2固有経路、判定式が特定できないIDを未移植で保存。旧判定の保存値を新しく計算した実績に見せない。
+- 再照会した旧ドラフト #14/#16/#28/#29 は引き続き開いている。#16 Dot のDFX-001等の研究文献は固定基線に収録済み。後続差分を上書きせず、無料AI比較実接続・独立研究の時点証拠等の未実装内容は次工程で継承する。新リポジトリに未マージPRなし（照会時点）。

@@ -12,7 +12,7 @@ from .ai_budget import Ledger as BudgetLedger
 def runtime_home():
     return Path(os.environ.get("LOCALAPPDATA",str(Path.home()))) / "Fxiii"
 
-def make_server(root,port=8766,archive=None):
+def make_server(root,port=8766,archive=None,derived_registry=None):
     root=Path(root);root.mkdir(parents=True,exist_ok=True)
     j=Journal(root/"journal.sqlite3");r=ResearchLedger(root/"mesh.sqlite3");r.tick();budget=BudgetLedger(root/"ai-budget.sqlite3")
     token=secrets.token_urlsafe(32)
@@ -67,8 +67,14 @@ def make_server(root,port=8766,archive=None):
                     params=parse_qs(urlsplit(self.path).query)
                     if set(params)-{"partition"} or len(params.get("partition",[]))>1:raise ValueError("invalid_archive_query")
                     archived,choices=read_archive(params.get("partition",[None])[0])
+                    derived=None
+                    if derived_registry is not None:
+                        derived=json.loads((Path(derived_registry)/"summary.json").read_text(encoding="utf-8"))
+                        if derived.get("status")!="DERIVED_REGISTRY_VERIFIED" or derived.get("execution") is not False:raise ValueError("derived_registry_invalid")
+                    report=r.report(); cat=catalog()
+                    cat["direction"]["options"]+=sorted({c["config"]["direction"] for c in report["candidates"] if c["config"]["direction"].startswith("source/derived/")})
                     return self.data({"mode":"research_only","dispatch":False,"account":None,"risk":"not_connected",
-                        "catalog":catalog(),"legacy_mapping":native_mapping(),"research":r.report(),"journal":j.view(),"settings":read_settings(),"archive":archived,"archive_partitions":choices,"budget":budget.report(time.time())})
+                        "catalog":cat,"legacy_mapping":native_mapping(),"research":report,"derived_registry":derived,"journal":j.view(),"settings":read_settings(),"archive":archived,"archive_partitions":choices,"budget":budget.report(time.time())})
                 except (OSError,ValueError,KeyError,TypeError):return self.data({"error":"local_data_invalid","dispatch":False},500)
             return self.data({"error":"not_found"},404)
         def do_POST(self):
@@ -92,8 +98,8 @@ def make_server(root,port=8766,archive=None):
     return ThreadingHTTPServer(("127.0.0.1",port),Handler)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--home",type=Path,default=runtime_home());p.add_argument("--port",type=int,default=8766);p.add_argument("--archive",type=Path)
-    args=p.parse_args();server=make_server(args.home,args.port,args.archive)
+    p=argparse.ArgumentParser();p.add_argument("--home",type=Path,default=runtime_home());p.add_argument("--port",type=int,default=8766);p.add_argument("--archive",type=Path);p.add_argument("--derived-registry",type=Path)
+    args=p.parse_args();server=make_server(args.home,args.port,args.archive,args.derived_registry)
     print(f"FXIII_READY http://127.0.0.1:{server.server_port} RESEARCH_ONLY",flush=True)
     server.serve_forever()
 if __name__=="__main__":main()
