@@ -28,3 +28,25 @@ Windowsの `scripts/inspect-windows.ps1` は候補EAとプロセス、DB件数�
 
 ## v0.1.1 追加監査
 旧ソースZIPの不一致に対し、core.autocrlf=trueのgit archiveで改行変換が生じることを再現した（ユーザー環境の設定値は未確認）。原本のgit cat-fileによるblob照合に変更。WAL移行テストのSQLite接続終了漏れを修正。既存の移行済みDBは再コピーしない。保存ハッシュ及び全表件数を再確認した後、旧meshとnextgenの登録構成・ルール・履歴を別領域に集計し、件数を照合。実環境の全戦略の同等性証明はまだ行っていない。
+
+## v0.2.0 原本と戦略移植の追加照合
+2026-12-27 Windows v0.1.1 で11 DB全表件数/保存ハッシュ一致、旧ZIP 463ファイル全一致、11回帰合格との実行結果を受領。添付ZIPの全blobをAI側で独立再照合し、固定e1fd145の原本と一致。旧2区分の集計を取得したが、実登録ID一覧の検証はローカルのlineage実行が必要。口座別の実件数・ID・生データはGitHubへ転載せず、ローカル照合台帳とユーザー報告で保持する。旧リポジトリのopen PR #14/#16/#28/#29のheadが既調査の値から変わっていないことを再確認。
+
+|旧戦略|旧計算出典|新しい独立方向（旧観測のrecorded/IDとは別）|状態|
+|---|---|---|---|
+|A_TREND|strategy_research.hypothesis/evaluate|source/native/A_TREND|候補・仮想サイズ・ストレス式移植|
+|B_LEAD|同上|source/native/B_LEAD|検証済みモデルの方向・期限|
+|C_REVERSAL|同上|source/native/C_REVERSAL|H1過熱、M15確認|
+|D_CARRY|同上、manual_swap.cash|source/native/D_CARRY|仮想正キャリー・費用ストレス|
+|E_ROLLOVER|同上、rollover_strategy|source/native/E_ROLLOVER|長のみ、名目時間窓、費用、決済|
+|F_PULLBACK|同上、pullback_strategy.signal|source/native/F_PULLBACK|旧閉足指標・先行反発条件|
+|G_FUND|disagreement_research.hypothesis/candidate、profit_trailing|source/native/G_FUND|4h、固有期限なし比較・仮説出口|
+|H_TECH|disagreement_research.hypothesis/candidate|source/native/H_TECH|1h技術|
+|I_HORIZON|同上|source/native/I_HORIZON|短期逆行と回復|
+|J_DIVERGENCE|同上|source/native/J_DIVERGENCE|先行記録との乖離縮小|
+|K_PROPAGATION|同上|source/native/K_PROPAGATION|先行モデル・更新代理|
+|L_ADAPTIVE|同上、selection|source/native/L_ADAPTIVE|30学習・20共通時点ホールドアウト純粋ゲート|
+
+補足: execution_plan.research_plan/_size_plan、settlement_audit.settlement_scenario、demo_rank.scenario、quality_phase2の純粋関数を移植。profit_trailingの未時限・仮説出口とdisagreement PRE、exit_research_v2 PARTIALの半量評価を研究専用経路へ。旧EA・注文コード・旧DBアクセスの移植はしない。入力側の閉足時刻/根拠/取得時刻を厳格化したため、旧観測と無条件で同一になることは主張しない。L_ADAPTIVEには新たに前向き証跡を渡さなければ選択しない。合成入力の候補式試験は12戦略全て通過、旧実測データでの完全同等性は未検証。旧固有出口・ロットの純粋計算と共通mesh bp比較は別の評価対象。
+
+動的系譜: lineageは旧mesh_modulesの実キーとmesh_events.sourcesの実出現・判定を照合し、旧mv_candidatesとnextgen.rulesの全IDを旧閲覧区分と突合する。旧read_sourcesのrecorded/、source/{universe,relative_volume,edge,exit_v2,independent,unified,forecast,rrl}/をそのまま保持し、未知接頭辞も破棄しない。追加で245表のうちstrategy/book/rule/module/family/variant列の実値グループを口座区分別に保存。列をまたぐ件数は重複を含む、独立戦略数とはしない。アーカイブに存在したIDをそのまま新実行能力とは扱わない。新規実装のsource/native/は旧登録と別。派生戦略生成の全数学、旧個別成績の再実行、実AI供給、バックテストはまだ未完。

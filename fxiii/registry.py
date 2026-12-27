@@ -10,7 +10,7 @@ def validate_config(config, dynamic=()):
     require(isinstance(config,dict) and set(config)==set(core.LAYERS),"ten_axes_required")
     for axis,(_,options) in core.LAYERS.items():
         valid=set(options)
-        if axis=="direction": valid.update(dynamic)
+        if axis=="direction": valid.update((*dynamic,*core.NATIVE_SOURCES))
         require(isinstance(config[axis],str) and config[axis] in valid,"unknown_axis_value:"+axis)
     return dict(config)
 
@@ -33,8 +33,8 @@ NATIVE_MAPPING={
 }
 def native_mapping():
     return [{"old":book,"direction":"recorded/"+book,"meaning":meaning,
-             "state":"recorded_direction_only","native_exit_risk_parity":False}
+             "state":"native_formula_implemented","native_source":"source/native/"+book,"native_exit_risk_parity":False}
             for book,meaning in NATIVE_MAPPING.items()]
 
-def catalog():
-    return {k:{"label":label,"options":list(values)} for k,(label,values) in core.LAYERS.items()}
+def catalog(*, archived=False):
+    return {k:{"label":label,"options":list(values)+ (list(core.NATIVE_SOURCES) if k=="direction" and not archived else [])} for k,(label,values) in core.LAYERS.items()}

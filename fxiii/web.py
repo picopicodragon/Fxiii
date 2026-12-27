@@ -1,18 +1,20 @@
 """localhost 上の新規研究ダッシュボード。発注/API送信はなし。"""
-import argparse,json,os,secrets
+import argparse,json,os,secrets,re,time
+from urllib.parse import urlsplit,parse_qs
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from .journal import Journal
 from .research import ResearchLedger
 from .registry import catalog,native_mapping
 from .contracts import ModelSettings
+from .ai_budget import Ledger as BudgetLedger
 
 def runtime_home():
     return Path(os.environ.get("LOCALAPPDATA",str(Path.home()))) / "Fxiii"
 
 def make_server(root,port=8766,archive=None):
     root=Path(root);root.mkdir(parents=True,exist_ok=True)
-    j=Journal(root/"journal.sqlite3");r=ResearchLedger(root/"mesh.sqlite3");r.tick()
+    j=Journal(root/"journal.sqlite3");r=ResearchLedger(root/"mesh.sqlite3");r.tick();budget=BudgetLedger(root/"ai-budget.sqlite3")
     token=secrets.token_urlsafe(32)
     settings_path=root/"models.local.json"
     def read_settings():
@@ -23,6 +25,29 @@ def make_server(root,port=8766,archive=None):
             if any(x["enabled"] for x in result.values()):raise ValueError("provider_disabled")
             return result
         return {k:vars(ModelSettings("not-configured",t)) for k,t in (("L1",7200),("L2",300),("L3",3600))}
+    def archive_index():
+        if archive is None:return []
+        root=Path(archive)
+        if (root/"summary.json").is_file():
+            raw=json.loads((root/"summary.json").read_text(encoding="utf-8"))
+            if raw["status"]!="LEGACY_ARCHIVE_VERIFIED":raise ValueError("archive_unverified")
+            rows=raw["partitions"]
+            if any(not re.fullmatch(r"partition-\d{3,}",v["partition"]) for v in rows) or len({r["partition"] for r in rows})!=len(rows):raise ValueError("archive_partition_invalid")
+            return rows
+        if (root/"audit-summary.json").is_file():
+            row=json.loads((root/"audit-summary.json").read_text(encoding="utf-8"))
+            return [{"partition":row.get("partition","legacy-audit"),"mesh_counts":row["mesh_counts"],"candidate_count":row["candidate_count"],"rule_count":row["rule_count"]}]
+        return []
+    def read_archive(partition):
+        choices=archive_index()
+        if not choices:return None,choices
+        wanted=partition or max(choices,key=lambda r:r["mesh_counts"]["events"])["partition"]
+        if wanted not in {r["partition"] for r in choices}:raise ValueError("unknown_archive_partition")
+        root=Path(archive)
+        path=(root/wanted/"audit-summary.json") if (root/"summary.json").is_file() else root/"audit-summary.json"
+        data=json.loads(path.read_text(encoding="utf-8"))
+        if data.get("partition",wanted)!=wanted or data.get("execution") is not False:raise ValueError("archive_partition_mismatch")
+        return data,choices
     class Handler(BaseHTTPRequestHandler):
         def allowed(self):
             return self.headers.get("Host") in (f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}")
@@ -37,15 +62,14 @@ def make_server(root,port=8766,archive=None):
                 payload=(Path(__file__).parent/"static"/filename).read_text(encoding="utf-8")
                 if filename=="index.html":payload=payload.replace("__CSRF__",token)
                 return self.respond(payload.encode(),kind={".html":"text/html",".js":"text/javascript",".css":"text/css"}[Path(filename).suffix]+"; charset=utf-8")
-            if self.path=="/api/overview":
+            if urlsplit(self.path).path=="/api/overview":
                 try:
-                    archived=None
-                    if archive is not None:
-                        path=Path(archive)/"audit-summary.json"
-                        if path.exists():archived=json.loads(path.read_text(encoding="utf-8"))
+                    params=parse_qs(urlsplit(self.path).query)
+                    if set(params)-{"partition"} or len(params.get("partition",[]))>1:raise ValueError("invalid_archive_query")
+                    archived,choices=read_archive(params.get("partition",[None])[0])
                     return self.data({"mode":"research_only","dispatch":False,"account":None,"risk":"not_connected",
-                        "catalog":catalog(),"legacy_mapping":native_mapping(),"research":r.report(),"journal":j.view(),"settings":read_settings(),"archive":archived})
-                except (OSError,ValueError,KeyError):return self.data({"error":"local_data_invalid","dispatch":False},500)
+                        "catalog":catalog(),"legacy_mapping":native_mapping(),"research":r.report(),"journal":j.view(),"settings":read_settings(),"archive":archived,"archive_partitions":choices,"budget":budget.report(time.time())})
+                except (OSError,ValueError,KeyError,TypeError):return self.data({"error":"local_data_invalid","dispatch":False},500)
             return self.data({"error":"not_found"},404)
         def do_POST(self):
             if not self.allowed() or self.headers.get("Origin") not in (f"http://127.0.0.1:{self.server.server_port}",f"http://localhost:{self.server.server_port}") or not secrets.compare_digest(self.headers.get("X-Fxiii-CSRF",""), token):

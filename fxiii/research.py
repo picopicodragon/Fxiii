@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS mesh_events(account INTEGER,server TEXT,symbol TEXT,s
  sources TEXT,features TEXT,selectors TEXT,policy_evidence TEXT,atr REAL,received_at REAL NOT NULL,
  outcome TEXT,known_at REAL,long_outcome TEXT,long_known_at REAL,
  PRIMARY KEY(account,server,symbol,side,at,horizon));
+CREATE TABLE IF NOT EXISTS native_evaluations(observation_id TEXT,decision_at REAL,symbol TEXT,side TEXT,book TEXT,input TEXT,result TEXT,
+ PRIMARY KEY(observation_id,side,book));
 """
 class ResearchLedger:
     # A new fixed paper partition; legacy personal account data is never mixed.
@@ -49,6 +51,55 @@ class ResearchLedger:
         with self.db() as db:
             v.initialize(db,self.key,now)
             db.execute("INSERT INTO mesh_events(account,server,symbol,side,at,horizon,sources,features,selectors,policy_evidence,atr,received_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",payload)
+    def capture_native(self, obs, p, ctx, contract, limits_by_book, reference, conversion,
+                       settings, now, *, prior=None, model=None, anchor=None, adaptive_samples=()):
+        """研究専用の12戦略×両方向の時点評価。過去入力の再投入不可。
+        全判断を保存し、受付候補のみ共通経路に接続。ネイティブ出口とは別の比較。
+        """
+        from dataclasses import asdict
+        from .native import BOOKS,evaluate,mesh_source
+        from .native.shadow import regime
+        obs.validate(now)
+        require(set(limits_by_book)==set(BOOKS),"independent_book_limits_required")
+        payload=m.encode({"observation":asdict(obs),"frames":p,"context":ctx,"contract":asdict(contract),
+                          "reference":reference,"conversion":conversion,"settings":asdict(settings),
+                          "prior":prior,"model":model,"anchor":anchor,"adaptive_samples":list(adaptive_samples)})
+        records=[];groups={}
+        for side in ("BUY","SELL"):
+            for book in BOOKS:
+                result=evaluate(book,side,obs,p,ctx,contract,limits_by_book[book],reference,conversion,settings,now,
+                                prior=prior,model=model,anchor=anchor,adaptive_samples=adaptive_samples)
+                records.append((side,book,result))
+                if result.get("eligible"):
+                    horizon=int(result["deadline"]-now)
+                    if 180<=horizon<=604800:
+                        groups.setdefault((side,horizon),{}).update(mesh_source(result))
+        # One transaction: all evaluated reasons + any eligible registered comparison paths.
+        with self.db() as db:
+            v.initialize(db,self.key,now)
+            for side,book,result in records:
+                db.execute("INSERT INTO native_evaluations VALUES(?,?,?,?,?,?,?)",
+                           (obs.id,now,obs.symbol,side,book,payload,m.encode({"result":result,"limits":asdict(limits_by_book[book])})))
+            for (side,horizon),sources in groups.items():
+                for direction in sources:
+                    config=dict(m.DEFAULT,direction=direction,veto="RECORDED_ACCEPT")
+                    existing=db.execute("SELECT 1 FROM mv_candidates WHERE account=? AND server=? AND cohort='forward' AND config=?",(*self.key,m.encode(config))).fetchone()
+                    if not existing:
+                        n=db.execute("SELECT COUNT(*) FROM mv_candidates WHERE account=? AND server=? AND cohort='forward' AND state!='parked'",self.key).fetchone()[0]
+                        if n<v.MAX_CANDIDATES:v.register(db,self.key,config,now,"forward",1)
+                h=p["frames"]["H1"];h4=p["frames"]["H4"]
+                local_regime=regime(p)
+                trend=1 if all(f["ema20"]>f["ema50"] for f in (h,h4)) else -1 if all(f["ema20"]<f["ema50"] for f in (h,h4)) else None
+                mid=(obs.bid+obs.ask)/2
+                features={"trend":trend,"condition":"trend" if local_regime=="trend" else "range" if local_regime=="range_or_transition" else "unknown",
+                          "volatility":"high" if local_regime=="volatile" else "normal", "atr_ratio":max(h["atr_ratio"],h4["atr_ratio"]),
+                          "atr_bp":h["atr"]/mid*10000,
+                          "ai":{k:{"direction":x["direction"],"origin":x["at"],"horizon":60} for k,x in ctx.items() if k in ("fundamental","technical")}}
+                selectors={"spread_bp":(obs.ask-obs.bid)/mid*10000}
+                db.execute("INSERT INTO mesh_events(account,server,symbol,side,at,horizon,sources,features,selectors,policy_evidence,atr,received_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                           (*self.key,obs.symbol,side,now,horizon,m.encode(sources),m.encode(features),m.encode(selectors),m.encode({}),h["atr"],now))
+        return {"evaluations":[r for _,_,r in records],"mesh_paths":len(groups),"execution":False}
+
     def settle(self,symbol,side,at,horizon,quotes,contexts,now,*,long=False):
         # Actual sampled quotes only; caller supplies immutable time-stamped path.
         require(finite(now) and pair(symbol) and side in ("BUY","SELL"),"invalid_settlement")
@@ -75,4 +126,5 @@ class ResearchLedger:
             # Separate carry-only descriptive ranking; no unknown carry as zero.
             rank["nominal_carry"]=[r["id"] for r in sorted((r for r in rows if r["cohort"]=="forward" and r["state"]!="parked" and r["carry"] is not None),key=lambda r:(-r["carry"],r["id"]))]
             return {"candidates":rows,"dirty_days":dirty,"rankings":rank,"events":db.execute("SELECT COUNT(*) FROM mesh_events").fetchone()[0],"execution":False,
+                    "native_evaluations":db.execute("SELECT COUNT(*) FROM native_evaluations").fetchone()[0],
                     "history":[{"day":r["day"],"id":r["id"],"at":r["at"],"data":m.decode(r["data"])} for r in db.execute("SELECT day,id,at,data FROM mv_history WHERE account=? AND server=? ORDER BY day,id",self.key)]}

@@ -1,5 +1,5 @@
 # Fxiii
-Windows向けFX研究・自動売買システムの新規プロジェクト。現在は **v0.1.1 研究専用・発注不可**。旧 Fx_II、MT4、他EAの変更・停止は行わない。
+Windows向けFX研究・自動売買システムの新規プロジェクト。現在は **v0.2.0 研究専用・発注不可**。旧 Fx_II、MT4、他EAの変更・停止は行わない。
 
 - 唯一の現行仕様: [docs/SPECIFICATION.md](docs/SPECIFICATION.md)
 - 調査・移行判断: [docs/RESEARCH_MIGRATION.md](docs/RESEARCH_MIGRATION.md)
@@ -11,6 +11,8 @@ Python 3.13 / 標準ライブラリのみ。ローカル起動（Windows含む�
 python -m unittest discover -s tests -v
 python -m fxiii.web
 ```
-http://127.0.0.1:8766 。既存Fx_IIの8765は変更しない。実API・MT4接続なし。設定とDBはリポジトリ外。
+http://127.0.0.1:8766 。既存Fx_IIの8765は変更しない。実APIは無効、MT4接続なし。設定とDBはリポジトリ外。
 
 旧DBの検証済みコピーがある場合は `python -m fxiii.legacy_archive --snapshot <保存済みディレクトリ> --output <新規閲覧用ディレクトリ>`。原本・コピーを変更せず口座別に旧記録を集計する。閲覧は `python -m fxiii.web --archive <閲覧用ディレクトリ>/partition-001`。生データを共有しない。
+
+旧閲覧用ルート全体を `python -m fxiii.web --archive <archive-view>` に指定すると区分切替可能。旧ID全照合は `python -m fxiii.lineage --snapshot <snapshot> --archive <archive-view> --output <new-lineage>`。lineage.local.jsonはローカル限定。

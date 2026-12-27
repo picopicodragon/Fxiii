@@ -53,7 +53,7 @@ def extract(mesh, ng):
     partitions = sorted(keys(mesh, MESH_TABLES) | keys(ng, ("rules",)))
     result = []
     for i, key in enumerate(partitions, 1):
-        cat = catalog()
+        cat = catalog(archived=True)
         modules = [r[0] for r in mesh.execute(
             "SELECT module FROM mesh_modules WHERE account=? AND server=? ORDER BY module", key)]
         rows, dirty = validation.read(mesh, key)

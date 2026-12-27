@@ -2,6 +2,9 @@ import json
 import sqlite3
 import subprocess
 import tempfile
+import threading
+import urllib.request
+import urllib.error
 import unittest
 import zipfile
 from contextlib import closing
@@ -9,6 +12,8 @@ from pathlib import Path
 
 from fxiii.archive_reference import build, blob_id
 from fxiii.legacy_archive import EXPECTED, run as inspect
+from fxiii.lineage import inventory
+from fxiii.web import make_server
 from fxiii.migrate import run as migrate, digest
 from fxiii.mesh import core, validation
 
@@ -56,7 +61,7 @@ class ArchiveTests(unittest.TestCase):
                     if name == "mesh-research.sqlite3":
                         db.executescript("""
                             CREATE TABLE mesh_registry(account INTEGER, server TEXT);
-                            CREATE TABLE mesh_events(account INTEGER, server TEXT, at REAL, known_at REAL, outcome TEXT, long_outcome TEXT);
+                            CREATE TABLE mesh_events(account INTEGER, server TEXT, at REAL, known_at REAL, outcome TEXT, long_outcome TEXT, sources TEXT);
                             CREATE TABLE mesh_modules(account INTEGER,server TEXT,module TEXT);
                         """ + validation.SCHEMA)
                         for account in (1,2):
@@ -65,7 +70,7 @@ class ArchiveTests(unittest.TestCase):
                             db.execute("INSERT INTO mesh_modules VALUES(?,?,?)",(*key,"recorded/A_TREND"))
                             ident = validation.register(db,key,core.DEFAULT,1800000000,"forward",1)
                             db.execute("INSERT INTO mv_history VALUES(?,?,?,?,?,?)",(*key,1,ident,1800000000,'{"policy_stress2":0.1}'))
-                            db.execute("INSERT INTO mesh_events VALUES(?,?,?,?,?,?)",(*key,1800000000,1800003600,'{"immediate":{"status":"filled"}}',None))
+                            db.execute("INSERT INTO mesh_events VALUES(?,?,?,?,?,?,?)",(*key,1800000000,1800003600,'{"immediate":{"status":"filled"}}',None,'{"recorded/A_TREND":{"decision":"accepted"}}'))
                     elif name == "nextgen-research.sqlite3":
                         db.execute("CREATE TABLE rules(account INTEGER,server TEXT,id TEXT,created REAL,source TEXT,strategy TEXT,feature TEXT,op TEXT,threshold REAL,side TEXT,horizon INTEGER,parent TEXT,note TEXT)")
                         db.execute("INSERT INTO rules VALUES(1,'private-server','id',1,'source','strategy','feat','>',1,'BUY',3600,NULL,'private note')")
@@ -90,6 +95,31 @@ class ArchiveTests(unittest.TestCase):
             self.assertNotIn("private note",body)
             self.assertNotIn("private-server",body)
             self.assertEqual(json.loads(body)["legacy_rankings"],{})
+            self.assertEqual(hashes,{p.name:digest(p) for p in snapshot.iterdir()})
+            lineage=inventory(snapshot,root/"lineage",out)
+            self.assertEqual(lineage["status"],"LEGACY_LINEAGE_VERIFIED")
+            self.assertEqual(sum(p["modules"] for p in lineage["partitions"]),2)
+            self.assertEqual(sum(p["rule_count"] for p in lineage["partitions"]),1)
+            self.assertEqual(lineage["native"][0]["recorded_module_partitions"],2)
+            self.assertGreater(lineage["identifier_scan"]["identifier_groups"],0)
+            self.assertNotIn("private-server",json.dumps(lineage))
+            # Display both independent partitions without joining data.
+            server=make_server(root/"runtime",port=0,archive=out)
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            try:
+                base=f"http://127.0.0.1:{server.server_port}/api/overview"
+                with urllib.request.urlopen(base+"?partition=partition-001") as response:
+                    first=json.load(response)
+                with urllib.request.urlopen(base+"?partition=partition-002") as response:
+                    second=json.load(response)
+                self.assertEqual(len(first["archive_partitions"]),2)
+                self.assertNotEqual(first["archive"]["partition"],second["archive"]["partition"])
+                self.assertEqual(first["archive"]["rule_count"],1)
+                self.assertEqual(second["archive"]["rule_count"],0)
+                with self.assertRaises(urllib.error.HTTPError):
+                    urllib.request.urlopen(base+"?partition=../snapshot")
+            finally:
+                server.shutdown();server.server_close();thread.join(timeout=3)
             self.assertEqual(hashes,{p.name:digest(p) for p in snapshot.iterdir()})
             with (snapshot / "strategy-rankings.sqlite3").open("ab") as f:
                 f.write(b"tamper")
