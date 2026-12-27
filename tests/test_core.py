@@ -1,3 +1,4 @@
+from contextlib import closing
 import json,sqlite3,tempfile,unittest, threading, urllib.request, urllib.error
 from pathlib import Path
 from fxiii.mesh import core,forecast,rrl,validation
@@ -59,7 +60,7 @@ class CoreTests(unittest.TestCase):
     def test_migrate_active_wal(self):
         with tempfile.TemporaryDirectory() as d:
             a=Path(d)/"old";a.mkdir();p=a/"fxii.sqlite3"
-            with sqlite3.connect(p) as db:
+            with closing(sqlite3.connect(p)) as db:
                 db.execute("pragma journal_mode=wal");db.execute("create table x(y)");db.executemany("insert into x values(?)",[(1,),(2,)]);db.commit()
                 r=run(a,Path(d)/"new")
                 self.assertEqual(r["status"],"snapshot_verified");self.assertEqual(r["databases"][0]["tables"],{"x":2})
