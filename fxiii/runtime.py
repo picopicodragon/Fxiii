@@ -1,0 +1,180 @@
+"""読み取り専用の仮想研究サイクル。実口座・発注・他EA操作は含まない。"""
+import argparse
+from collections import Counter
+from contextlib import closing
+from dataclasses import asdict
+import json
+from pathlib import Path
+import sqlite3
+import statistics
+import time
+from .contracts import Observation, ModelSettings, Usage, require, finite
+from .journal import Journal,canonical
+from .research import ResearchLedger
+from .mesh import core
+from .derived.registry import placement
+from .derived import volume
+from .market_feed import collect,default_root
+from .selection import run as select, AISelector, candidates_from_ledger
+from .ai_openai import Analyst
+
+# Fixed diversified starting anchors, not a ranking and no activation of any trade.
+# Only a bounded subset is registered in the new prospective ledger.
+ANCHORS=(
+ "recorded/pullback/FP01/T01/balanced/early/without",
+ "recorded/pullback/FP06/T01/balanced/confirmed/without",
+ "recorded/ai_anchor/FP03/PRICE/balanced/early/without",
+ "recorded/market_mood/FP04/MOOD/balanced/confirmed/without",
+ "source/independent/Q_VOLATILITY/breakout",
+ "source/independent/Q_VOLATILITY/normalize",
+ "source/independent/N_RELATIVE/rank",
+ "source/independent/O_RESIDUAL/revert",
+ "source/edge/ROUND/M15/bounce",
+ "source/edge/ROUND/H1/break",
+ "recorded/volume/V_BREAKOUT/15/independent",
+ "recorded/volume/V_DIVERGENCE/15/independent",
+ "source/universe/RELATIVE/H1",
+ "source/universe/RELATIVE_LAG/H1",
+)
+
+class Runtime:
+    def __init__(self,root):
+        self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
+        self.ledger=ResearchLedger(self.root/"mesh.sqlite3")
+        self.journal=Journal(self.root/"journal.sqlite3")
+        self.market_path=self.root/"market-observations.sqlite3"
+        with closing(sqlite3.connect(self.market_path)) as db,db:
+            db.executescript("""CREATE TABLE IF NOT EXISTS observed_quotes(symbol TEXT,at REAL,origin REAL,bid REAL,ask REAL,context TEXT,PRIMARY KEY(symbol,at));
+            CREATE TABLE IF NOT EXISTS cycle_receipts(symbol TEXT,observation_id TEXT,at REAL,PRIMARY KEY(symbol,observation_id));""")
+    def seed(self,now):
+        registered=[]
+        for old in ANCHORS:
+            p=placement(old,{})
+            if p["state"]!="formula" or p["counterfactual"]:raise ValueError("invalid_anchor_definition")
+            cfg={**core.DEFAULT,"direction":"source/derived/"+p["research_key"]}
+            # Immediate/TIME anchor is the matched control; a separately registered
+            # challenger is required since the control cannot beat itself.
+            for variant in (cfg,{**cfg,"entry":"WAIT_5M","exit":"BRACKET"}):
+                try:registered.append(self.ledger.register_derived(old,variant,now))
+                except ValueError as e:
+                    if str(e)=="candidate_limit":return registered
+                    raise
+        return registered
+    def ingest_quote(self,data):
+        o=data["observation"]
+        if o["received"]-o["origin"]>5:return False
+        with closing(sqlite3.connect(self.market_path,timeout=10)) as db,db:
+            # Store actual observed receipt, no interpolated price. Stale last tick
+            # cannot be turned into a series of apparently fresh fills.
+            last=db.execute("SELECT origin,bid,ask FROM observed_quotes WHERE symbol=? ORDER BY at DESC LIMIT 1",(o["symbol"],)).fetchone()
+            if last and o["origin"]<=last[0]:return False
+            db.execute("INSERT OR IGNORE INTO observed_quotes VALUES(?,?,?,?,?,?)",(o["symbol"],o["received"],o["origin"],o["bid"],o["ask"],canonical({"condition":data["condition"]})))
+        return True
+    def claim_cycle(self,obs,now):
+        with closing(sqlite3.connect(self.market_path,timeout=10)) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            last=db.execute("SELECT MAX(at) FROM cycle_receipts WHERE symbol=?",(obs.symbol,)).fetchone()[0]
+            if last is not None and now-last<60:return False
+            return db.execute("INSERT OR IGNORE INTO cycle_receipts VALUES(?,?,?)",(obs.symbol,obs.id,now)).rowcount==1
+    def settle(self,now):
+        with self.ledger.db() as db:
+            rows=[dict(r) for r in db.execute("SELECT symbol,side,at,horizon,outcome,long_outcome FROM mesh_events WHERE account=? AND server=? AND ((outcome IS NULL AND at+horizon+120<=?) OR (outcome IS NOT NULL AND long_outcome IS NULL AND at+MAX(horizon,86400)+120<=?)) ORDER BY at LIMIT 500",(*self.ledger.key,now,now))]
+        count=0
+        for r in rows:
+            long=r["outcome"] is not None
+            end=r["at"]+(max(r["horizon"],86400) if long else r["horizon"])+120
+            with closing(sqlite3.connect(self.market_path)) as db:
+                db.row_factory=sqlite3.Row
+                history=[dict(q) for q in db.execute("SELECT at,bid,ask,context FROM observed_quotes WHERE symbol=? AND at>? AND at<=? ORDER BY at",(r["symbol"],r["at"],min(now,end)))]
+            qs=[{k:v for k,v in q.items() if k!="context"} for q in history]
+            ctx=[{"at":q["at"],"features":json.loads(q["context"])} for q in history]
+            self.ledger.settle(r["symbol"],r["side"],r["at"],r["horizon"],qs,ctx,now,long=long)
+            count+=1
+        return count
+    def cycle(self,bridge,spread_cap,*,clock=time.time,provider1=None,provider2=None,settings1=None,settings2=None,exploratory=False):
+        require(finite(spread_cap) and 0<spread_cap<=10,"invalid_research_spread")
+        started=clock();registered=self.seed(started)
+        feed=collect(bridge,clock=clock)
+        evaluations=Counter();decisions=[];quote_count=0
+        peers={k:v["frames"] for k,v in feed["observations"].items()}
+        # First collect every current quote, then only sample matured outcomes.
+        if feed["expected_session"]=="open":
+            for d in feed["observations"].values():quote_count+=self.ingest_quote(d)
+        settled=self.settle(clock())
+        self.ledger.tick(clock())
+        for s,d in feed["observations"].items():
+            obs=Observation(**d["observation"]);now=clock()
+            try:obs.validate(now)
+            except ValueError:continue
+            if not self.claim_cycle(obs,now):continue
+            frames=d["frames"];h=frames.get("H1",{}).get("bars",[])
+            self.journal.decision("INPUT",{"observation":asdict(obs),"evidence":d["evidence"],"fundamental_evidence":"unavailable"},now)
+            if len(h)>=15:
+                atr=statistics.mean(max(b["h"],a["c"])-min(b["l"],a["c"]) for a,b in zip(h[-15:],h[-14:]))
+                vf={}
+                for f,r in frames.items():
+                    if f in volume.FRAMES:
+                        tf=volume.FRAMES[f]
+                        try:v=volume.metrics(r["bars"],tf,r["offset_seconds"],now)
+                        except (ValueError,TypeError,KeyError,ZeroDivisionError):v=None
+                        if v is not None:vf[str(tf)]=v
+                evidence={"observation_id":obs.id,"observed_at":obs.received,"symbol":s,"market":"open" if feed["expected_session"]=="open" else "unavailable",
+                    "quote":{"at":obs.origin,"bid":obs.bid,"ask":obs.ask},"spread_cap_pips":spread_cap,"spread_ok":True,
+                    "frames":frames,"peer_frames":peers,"condition":d["condition"],"evidence_class":"prospective_observation",
+                    "context":{},"volume_features":{"frames":vf,"spread_ok":True,"volatility":None}}
+                # Cannot assume low volatility. Compute same known local range ratio
+                # only from sufficient prior closed history; otherwise volume returns missing.
+                if len(h)>=35:
+                    ranges=[b["h"]-b["l"] for b in h]
+                    base=statistics.median(ranges[-35:-15])
+                    if base>0:evidence["volume_features"]["volatility"]=statistics.mean(ranges[-14:])/base
+                if finite(atr) and atr>0:
+                    result=self.ledger.capture_derived(evidence,ANCHORS,now,atr)
+                    evaluations.update(x["status"] for x in result["evaluations"])
+            if provider1 and settings1 and settings1.enabled and feed["expected_session"]=="open" and not self.journal.emergency():
+                usage_logged=False
+                try:
+                    out,u=Analyst(provider1,d["evidence"]).outlook(obs,settings1)
+                    require(u.layer=="L1" and u.operation=="outlook" and u.model==settings1.model,"usage_scope")
+                    self.journal.use(u,clock());usage_logged=True;out.validate(obs,clock())
+                    self.journal.decision("L1",asdict(out),clock())
+                    decision=select(obs,out,self.ledger,AISelector(provider2) if provider2 else None,settings2 or ModelSettings("disabled",60),self.journal,clock,exploratory=exploratory)
+                    decisions.append(decision);continue
+                except Exception as exc:
+                    # No mechanical substitute for unavailable L1.
+                    if not usage_logged:self.journal.use(Usage("L1","outlook",settings1.model,None,None,None,"failed_or_unknown"),clock())
+                    self.journal.decision("L1",{"observation_id":obs.id,"symbol":s,"reason":"fail_closed:"+type(exc).__name__,"dispatch":False},clock())
+                    reason="layer1_failed_or_stale"
+            else:
+                self.journal.decision("L1",{"observation_id":obs.id,"symbol":s,"reason":"layer1_ai_disabled","dispatch":False},clock())
+                reason="layer1_ai_disabled"
+            try:options,exclusions,dirty=candidates_from_ledger(self.ledger,obs,clock())
+            except (ValueError,TypeError,KeyError):options,exclusions,dirty=[],[{"reason":"candidate_evidence_unavailable"}],None
+            self.journal.decision("L2_REVIEW",{"observation_id":obs.id,"symbol":s,"options":[asdict(x) for x in options],"exclusions":exclusions,"dirty_days":dirty,"outlook":None},clock())
+            decision={"observation_id":obs.id,"symbol":s,"strategy_id":None,"status":"no_trade","reason":reason,"considered":len(options),"permitted":0,"dispatch":False}
+            self.journal.decision("L2",decision,clock());decisions.append(decision)
+        if not feed["observations"]:
+            decision={"strategy_id":None,"status":"no_trade","reason":"market_observation_unavailable","dispatch":False}
+            self.journal.decision("L2",decision,clock());decisions.append(decision)
+        return {"status":"FXIII_READ_ONLY_RESEARCH_CYCLE_COMPLETE","feed":{k:v for k,v in feed.items() if k!="observations"},
+                "registered_anchor_count":len(registered),"quotes_recorded":quote_count,"research_evaluations":dict(evaluations),
+                "settled_paths":settled,"selection_count":sum(x.get("strategy_id") is not None for x in decisions),
+                "selection_reasons":dict(Counter(x["reason"] for x in decisions)),"account_risk_complete":False,"execution":False}
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument("--home",type=Path,required=True);p.add_argument("--bridge",type=Path,default=default_root())
+    p.add_argument("--output",type=Path,required=True);p.add_argument("--spread-cap-pips",type=float,required=True)
+    p.add_argument("--duration-seconds",type=int,default=0);p.add_argument("--interval-seconds",type=int,default=15)
+    # Deliberately no paid-network CLI in this deployment. Injection is separately
+    # testable; actual configured API/consent is a later explicit operator action.
+    a=p.parse_args();require(0<=a.duration_seconds<=21600 and 5<=a.interval_seconds<=60,"invalid_observation_schedule")
+    a.output.mkdir(parents=True,exist_ok=False);rt=Runtime(a.home);start=time.monotonic();history=[]
+    while True:
+        row=rt.cycle(a.bridge,a.spread_cap_pips);history.append(row)
+        if time.monotonic()-start>=a.duration_seconds:break
+        time.sleep(min(a.interval_seconds,max(0,a.duration_seconds-(time.monotonic()-start))))
+    data={**history[-1],"cycles":len(history),"paid_ai_calls":0,"dispatch":False}
+    (a.output/"summary.json").write_text(canonical(data),encoding="utf-8")
+    (a.output/"cycles.local.json").write_text(canonical(history),encoding="utf-8")
+    print(json.dumps(data,ensure_ascii=False,indent=2))
+if __name__=="__main__":main()

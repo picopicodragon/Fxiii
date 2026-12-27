@@ -35,8 +35,18 @@ class Journal:
         with self.connect() as db:
             db.execute("UPDATE control SET value='1' WHERE name='emergency'")
             db.execute("INSERT INTO decisions(at,layer,payload) VALUES(?,?,?)",(time.time(),"SAFETY",canonical({"reason":"user_emergency_stop","dispatch":False})))
+    def emergency(self):
+        with self.connect() as db:return db.execute("SELECT value FROM control WHERE name='emergency'").fetchone()[0]=="1"
     def view(self):
         with self.connect() as db:
-            return {"emergency":db.execute("SELECT value FROM control WHERE name='emergency'").fetchone()[0]=="1",
+            latest=db.execute("SELECT at,payload FROM decisions WHERE layer='L2' ORDER BY id DESC LIMIT 1").fetchone()
+            chosen={"at":latest["at"],"payload":json.loads(latest["payload"])} if latest else None
+            review=None
+            if chosen and chosen["payload"].get("observation_id"):
+                for r in db.execute("SELECT at,payload FROM decisions WHERE layer='L2_REVIEW' ORDER BY id DESC LIMIT 30"):
+                    payload=json.loads(r["payload"])
+                    if payload.get("observation_id")==chosen["payload"]["observation_id"]:
+                        review={"at":r["at"],"payload":payload};break
+            return {"latest_l2":chosen,"latest_l2_review":review,"emergency":db.execute("SELECT value FROM control WHERE name='emergency'").fetchone()[0]=="1",
                     "decisions":[{"at":r["at"],"layer":r["layer"],"payload":json.loads(r["payload"])} for r in db.execute("SELECT * FROM decisions ORDER BY id DESC LIMIT 30")],
                     "usage":[dict(r) for r in db.execute("SELECT layer,operation,model,COUNT(*) calls,SUM(input_tokens) input_tokens,SUM(output_tokens) output_tokens,SUM(estimated_jpy) estimated_jpy,SUM(estimated_jpy IS NULL) unknown_cost FROM usage GROUP BY layer,operation,model")]}

@@ -32,7 +32,7 @@ def run(snapshot,lineage,output):
     inv=build(json.loads(lineage.read_text(encoding='utf-8-sig')))
     # Identity-check partitions against the same snapshot rather than pooling records.
     from ..legacy_archive import MESH_TABLES
-    rows=[]; counts=Counter(); rules_counts=Counter(); trial_check=Counter(); ncycles=0
+    rows=[]; counts=Counter(); rules_counts=Counter(); trial_check=Counter(); ncycles=0; diagnostics=Counter()
     with closing(connect(snapshot/'fxii.sqlite3')) as old, closing(connect(snapshot/'nextgen-research.sqlite3')) as ng, closing(connect(snapshot/'mesh-research.sqlite3')) as mesh:
         scope=sorted(keys(mesh,MESH_TABLES)|keys(ng,('rules',)))
         if len(scope)!=len(inv['partitions']):raise ValueError('partition_count_mismatch')
@@ -58,6 +58,7 @@ def run(snapshot,lineage,output):
                 ncycles+=1;now=cy['at'];cycle=json.loads(cy['data'])
                 panel=cycle.get('multiscale_pullback',{}).get('frames',{})
                 symbols=sorted(set(panel)|set(cycle.get('frequency_frames',{}))|set(cycle.get('volume_frames',{})))
+                diagnostics["with_symbol_inputs" if symbols else "without_symbol_inputs"]+=1
                 for s in symbols:
                     if not pair(s):continue
                     q=old.execute('SELECT at,bid,ask FROM ai_quality_quotes WHERE account=? AND server=? AND symbol=? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 1',(*key,s,now-120,now)).fetchone()
@@ -81,7 +82,7 @@ def run(snapshot,lineage,output):
                         from dataclasses import asdict
                         rows.append({'partition':label,'symbol':s,'at':now,**asdict(d)})
                         counts[d.status]+=1
-    summary={'status':'ARCHIVED_REPLAY_COMPLETE','cycle_count':ncycles,'cycle_decisions':dict(counts),
+    summary={'status':'ARCHIVED_REPLAY_COMPLETE','cycle_count':ncycles,'cycle_decisions':dict(counts),'cycle_input_diagnostics':dict(diagnostics),
              'rule_predicates':dict(rules_counts),'recorded_trial_predicates':dict(trial_check),
              'evidence_class':'archived_predicate_not_forward_not_profitability','execution':False,
              'limitations':['latest_cycle_only_for_raw_frames','rule_predicate_checks_exclude_historical_pause_and_cooldown','missing_inputs_not_filled']}

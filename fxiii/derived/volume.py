@@ -1,8 +1,11 @@
 """Fx_II e1fd145 volume_research.py: 純粋研究判定の移植。"""
+from collections import defaultdict
 import math, statistics as st
 from itertools import product
 from ..native.quality import risk
 from .frequency import number as num
+
+DAY=86400
 
 FRAMES={'M5':5,'M15':15,'M30':30,'H1':60,'H4':240,'D1':1440}
 

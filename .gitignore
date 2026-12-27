@@ -20,3 +20,6 @@ token*
 mesh-lineage-share.json
 derived-registry/
 derived-replay/
+market-probe/
+selection-control/
+market-observations/

@@ -1,0 +1,58 @@
+from datetime import datetime,timezone
+from hashlib import sha256
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from fxiii.market_feed import collect,FRAMES
+from fxiii.runtime import Runtime
+from fxiii.journal import canonical
+
+NOW=datetime(2026,12,24,12,tzinfo=timezone.utc).timestamp()
+ACCOUNT=12345
+
+def write(p,s):
+    p.parent.mkdir(parents=True,exist_ok=True);p.write_text(s+"\n",encoding="ascii");os.utime(p,(NOW,NOW))
+def fixture(root,server="RakutenSecurities-Demo"):
+    row=[int(NOW+7200),ACCOUNT,1,server,"USDJPY",3,.001,150,150.001,1,.001,.01,.01,10,0,0,0,0,10000,10000,10000,0,0,260112,"JPY",100000,.001,"JPY"]
+    write(root/"state.csv","|".join(map(str,row)))
+    write(root/"clock.csv",f"{ACCOUNT}|{int(NOW+7200)}|{int(NOW)}")
+    for name,(suffix,sec) in FRAMES.items():
+        close=(int(NOW)+7200)//sec*sec
+        records=[]
+        for i in range(40):
+            c=149+i*.01;records.append("|".join(map(str,[close-(40-i)*sec,c,c+.005,c-.005,c,100+i])))
+        write(root/("bars_"+suffix+".csv"),"\n".join(records))
+def hashes(root):return {p.name:sha256(p.read_bytes()).hexdigest() for p in root.iterdir() if p.is_file()}
+
+class MarketTests(unittest.TestCase):
+    def test_read_only_sanitized_demo_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"bridge";fixture(root);before=hashes(root)
+            feed=collect(root,clock=lambda:NOW)
+            self.assertEqual(list(feed["observations"]),["USDJPY"],feed["symbols"])
+            self.assertTrue(feed["observations"]["USDJPY"]["frames"]["H1"]["bars"])
+            self.assertNotIn("RakutenSecurities-Demo",canonical(feed))
+            self.assertNotIn('"account":',canonical(feed))
+            self.assertEqual(before,hashes(root))
+            fixture(root,server="real")
+            self.assertEqual(collect(root,clock=lambda:NOW)["observations"],{})
+            fixture(root)
+            write(root/"clock.csv",f"{ACCOUNT}|{int(NOW+7200)}|{int(NOW+1000)}")
+            self.assertEqual(collect(root,clock=lambda:NOW)["observations"],{})
+    def test_runtime_no_paid_ai_no_order(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"bridge";fixture(root);before=hashes(root)
+            rt=Runtime(Path(d)/"research")
+            a=rt.cycle(root,2.5,clock=lambda:NOW)
+            self.assertEqual(a["registered_anchor_count"],28)
+            self.assertEqual(a["quotes_recorded"],1)
+            self.assertEqual(sum(a["research_evaluations"].values()),14,a)
+            self.assertEqual(a["selection_count"],0)
+            self.assertFalse(a["execution"])
+            self.assertEqual(rt.journal.view()["latest_l2"]["payload"]["reason"],"layer1_ai_disabled")
+            self.assertEqual(before,hashes(root))
+            self.assertEqual(rt.cycle(root,2.5,clock=lambda:NOW)["quotes_recorded"],0)
+            rt.cycle(Path(d)/"does-not-exist",2.5,clock=lambda:NOW)
+            self.assertEqual(rt.journal.view()["latest_l2"]["payload"]["reason"],"market_observation_unavailable")
+            self.assertIsNone(rt.journal.view()["latest_l2_review"])

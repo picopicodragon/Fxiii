@@ -85,11 +85,11 @@ class ResearchLedger:
                 tag="source/derived/"+p["research_key"]
                 if result.counterfactual or tag not in active or result.status!="enter":continue
                 if not 180<=result.horizon_seconds<=604800:continue
-                groups.setdefault((result.side,result.horizon_seconds),{})[tag]={"decision":"accepted","reason":result.reason,"research_only":True}
+                groups.setdefault((result.side,result.horizon_seconds),{})[tag]={"decision":"accepted","reason":result.reason,"research_only":True,"observation_id":evidence["observation_id"]}
             for (side,horizon),sources in groups.items():
                 q=evidence["quote"];mid=(q["bid"]+q["ask"])/2
                 # No fabricated regime/selector/carry data. Shared path settles from later actual quotes.
-                features={"atr_bp":atr/mid*10000}
+                features={"atr_bp":atr/mid*10000,"condition":evidence.get("condition","unknown"),"volatility":evidence.get("volatility","unknown")}
                 selectors={"spread_bp":(q["ask"]-q["bid"])/mid*10000}
                 old=db.execute("SELECT sources,outcome FROM mesh_events WHERE account=? AND server=? AND symbol=? AND side=? AND at=? AND horizon=?",(*self.key,evidence["symbol"],side,now,horizon)).fetchone()
                 if old:
@@ -122,7 +122,7 @@ class ResearchLedger:
                 if result.get("eligible"):
                     horizon=int(result["deadline"]-now)
                     if 180<=horizon<=604800:
-                        groups.setdefault((side,horizon),{}).update(mesh_source(result))
+                        groups.setdefault((side,horizon),{}).update({k:{**v,"observation_id":obs.id} for k,v in mesh_source(result).items()})
         # One transaction: all evaluated reasons + any eligible registered comparison paths.
         with self.db() as db:
             v.initialize(db,self.key,now)

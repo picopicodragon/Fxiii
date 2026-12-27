@@ -6,6 +6,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from .pullback import num, sign
 
+SYMBOLS = ("USDJPY","MXNJPY","AUDJPY","AUDUSD")
+
 BOOKS = {
     'M_FIXING/tokyo_pre': ('M5', 60), 'M_FIXING/tokyo_post': ('M5', 60),
     'M_FIXING/london_pre': ('M5', 60), 'M_FIXING/london_post': ('M5', 60),
