@@ -102,6 +102,12 @@ class Runtime:
             for d in feed["observations"].values():quote_count+=self.ingest_quote(d)
         settled=self.settle(clock())
         self.ledger.tick(clock())
+        ai_symbol = None
+        if provider1 and settings1 and settings1.enabled and feed["expected_session"] == "open" and not self.journal.emergency():
+            symbols = sorted(s for s, data in feed["observations"].items()
+                             if data["frames"] and started - data["observation"]["origin"] <= 5)
+            if symbols:
+                ai_symbol = symbols[int(started // settings1.interval_seconds) % len(symbols)]
         for s,d in feed["observations"].items():
             obs=Observation(**d["observation"]);now=clock()
             try:obs.validate(now)
@@ -131,7 +137,7 @@ class Runtime:
                 if finite(atr) and atr>0:
                     result=self.ledger.capture_derived(evidence,ANCHORS,now,atr)
                     evaluations.update(x["status"] for x in result["evaluations"])
-            if provider1 and settings1 and settings1.enabled and feed["expected_session"]=="open" and not self.journal.emergency():
+            if s == ai_symbol and not self.journal.emergency():
                 usage_logged=False
                 try:
                     out,u=Analyst(provider1,d["evidence"]).outlook(obs,settings1)
@@ -146,8 +152,8 @@ class Runtime:
                     self.journal.decision("L1",{"observation_id":obs.id,"symbol":s,"reason":"fail_closed:"+type(exc).__name__,"dispatch":False},clock())
                     reason="layer1_failed_or_stale"
             else:
-                self.journal.decision("L1",{"observation_id":obs.id,"symbol":s,"reason":"layer1_ai_disabled","dispatch":False},clock())
-                reason="layer1_ai_disabled"
+                reason = "layer1_not_scheduled" if provider1 else "layer1_ai_disabled"
+                self.journal.decision("L1",{"observation_id":obs.id,"symbol":s,"reason":reason,"dispatch":False},clock())
             try:options,exclusions,dirty=candidates_from_ledger(self.ledger,obs,clock())
             except (ValueError,TypeError,KeyError):options,exclusions,dirty=[],[{"reason":"candidate_evidence_unavailable"}],None
             review={"observation_id":obs.id,"symbol":s,"options":[asdict(x) for x in options],"exclusions":exclusions,"dirty_days":dirty,"outlook":None}

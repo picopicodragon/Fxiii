@@ -1,4 +1,5 @@
 # Fxiii
+連続非発注観測は `python -m fxiii.forward --spread-cap-pips 2.5`。UIを同時起動する。研究専用AIは承認済みローカル設定に限り `--research-ai` を追加する。既定研究領域に forward.stop を置くと次周期前に終了する。
 Windows向けFX研究・自動売買システムの新規プロジェクト。現在は **v0.4.2 研究専用・発注不可**。自動テストはGitHub Actionsで実施する。
 
 - 唯一の現行仕様: [docs/SPECIFICATION.md](docs/SPECIFICATION.md)
