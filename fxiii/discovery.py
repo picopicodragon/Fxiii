@@ -46,6 +46,12 @@ def features(symbol, at, quote, snapshot, evidence=()):
     x={"spread":20000*(ask-bid)/(ask+bid),"utc_hour":int(at//3600)%24}
     for item in evidence:
         facts=item["facts"]
+        if item["received"]<=at and item["origin"]<=at:
+            for frame,values in facts.get("tick_volume",{}).items():
+                for name,value in values.items():
+                    if type(value) in (float,int):
+                        basis="seasonal" if values.get("seasonal") else "raw"
+                        x[f"volume_{basis}_{name}_{frame}"]=value
         f=facts.get("frame")
         if f and item["received"]<=at and item["origin"]<=at:
             x["return_"+f]=facts["return_20_bp"]

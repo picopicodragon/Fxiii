@@ -10,11 +10,11 @@ import statistics
 import time
 from .contracts import Observation, ModelSettings, Usage, require, finite
 from .journal import Journal,canonical
-from . import panel, timesfm, currency, abstention
+from . import panel, timesfm, currency, abstention, tick_volume
 from .research import ResearchLedger
 from .mesh import core, forecast
 from .derived.registry import placement
-from .derived import volume
+from .derived import volume, relative
 from .market_feed import collect,default_root
 from .selection import run as select, AISelector, candidates_from_ledger
 from .ai_openai import Analyst
@@ -38,6 +38,11 @@ ANCHORS=(
  "source/universe/RELATIVE_LAG/H1",
 )
 
+VOLUME_ANCHORS=tuple(f"recorded/volume/{family}/15/independent"
+                     for family in volume.FAMILIES if family not in ("V_BREAKOUT","V_DIVERGENCE","V_FUTURES_OI"))+tuple(
+    f"recorded/relative_volume/{family}/M15/{basis}" for family in relative.FAMILIES[:8] for basis in ("raw","seasonal"))
+
+
 class Runtime:
     def __init__(self,root):
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
@@ -47,9 +52,9 @@ class Runtime:
         with closing(sqlite3.connect(self.market_path)) as db,db:
             db.executescript("""CREATE TABLE IF NOT EXISTS observed_quotes(symbol TEXT,at REAL,origin REAL,bid REAL,ask REAL,context TEXT,PRIMARY KEY(symbol,at));
             CREATE TABLE IF NOT EXISTS cycle_receipts(symbol TEXT,observation_id TEXT,at REAL,PRIMARY KEY(symbol,observation_id));""")
-    def seed(self,now):
+    def seed(self,now,anchors=ANCHORS):
         registered=[]
-        for old in ANCHORS:
+        for old in anchors:
             p=placement(old,{})
             if p["state"]!="formula" or p["counterfactual"]:raise ValueError("invalid_anchor_definition")
             cfg={**core.DEFAULT,"direction":"source/derived/"+p["research_key"]}
@@ -114,15 +119,24 @@ class Runtime:
         return count
     def cycle(self,bridge,spread_cap,*,clock=time.time,provider1=None,provider2=None,settings1=None,settings2=None,exploratory=False,cloud_provider=None,idle_reason=None):
         require(finite(spread_cap) and 0<spread_cap<=10,"invalid_research_spread")
-        started=clock();registered=self.seed(started)
+        started=clock()
         key,quotes,snapshot = currency.observe(bridge,self.root/"currency.sqlite3",clock)
-        feed=collect(bridge,clock=clock,currency_panel=(key,snapshot))
+        history,activity,stats={},{},{}
+        if quotes:
+            history,activity,stats=tick_volume.refresh(self.root/"tick-volume.sqlite3",quotes,snapshot)
+        ticks={s:tick_volume.summary(rows) for s,rows in activity.items()}
+        anchors=ANCHORS+VOLUME_ANCHORS if quotes else ANCHORS
+        registered=self.seed(started,anchors)
+        feed=collect(bridge,clock=clock,currency_panel=(key,snapshot),monitor=(quotes,history),ticks=ticks)
+        stats["eligible"]=sorted(feed["observations"])
         evaluations=Counter();decisions=[];quote_count=0
         peers={k:v["frames"] for k,v in feed["observations"].items()}
         # First collect every current quote, then only sample matured outcomes.
         if feed["expected_session"]=="open":
             for d in feed["observations"].values():quote_count+=self.ingest_quote(d)
             timesfm.schedule(cloud_provider, peers)
+        peers={s:{f:{**r,"bars":r["bars"][-30:]} for f,r in series.items()
+                  if f=="M15" or (not quotes and f=="H1")} for s,series in peers.items()}
         settled=self.settle(clock())
         self.ledger.tick(clock())
         claimed = {}
@@ -136,6 +150,8 @@ class Runtime:
             strength = next((r["facts"]["currency_strength"] for r in d["evidence"].values()
                              if "currency_strength" in r["facts"]),None)
             d["strength"] = strength
+            d["ticks"]=next((r["facts"]["tick_volume"] for r in d["evidence"].values()
+                             if "tick_volume" in r["facts"]),None)
             frames=d["frames"];h=frames.get("H1",{}).get("bars",[])
             if feed["expected_session"] == "open":
                 status = self.capture_forecast(obs, frames, d["condition"], now, spread_cap)
@@ -158,17 +174,21 @@ class Runtime:
                 # only from sufficient prior closed history; otherwise volume returns missing.
                 if strength:
                     evidence["currency_h1"] = currency.hourly_peers(quotes)
-                if len(h)>=35:
+                info=activity.get(s,{}).get("M15",{})
+                if d["ticks"] and info.get("relative"):
+                    evidence["relative_features"]={"M15":dict(info["relative"],origin_utc=info["origin"],
+                        activity=info["activity"],currency_activity=info["currency_activity"])}
+                if len(h)>=32:
                     ranges=[b["h"]-b["l"] for b in h]
                     base=statistics.median(ranges[-35:-15])
                     if base>0:evidence["volume_features"]["volatility"]=statistics.mean(ranges[-14:])/base
                 if finite(atr) and atr>0:
-                    result=self.ledger.capture_derived(evidence,ANCHORS,now,atr)
+                    result=self.ledger.capture_derived(evidence,anchors,now,atr)
                     evaluations.update(x["status"] for x in result["evaluations"])
         ai_symbol = None
         if provider1 and settings1 and settings1.enabled and feed["expected_session"] == "open" and not self.journal.emergency():
             available = sorted(s for s, (obs, data) in claimed.items()
-                               if data["frames"] and 0 <= clock() - obs.origin <= 5)
+                               if data["frames"] and 0 <= clock() - obs.origin <= 60)
             with self.ledger.db() as db:
                 active = {row[0] for row in db.execute(
                     "SELECT DISTINCT symbol FROM mesh_events WHERE account=? AND server=? AND at>=?",
@@ -177,7 +197,10 @@ class Runtime:
             if not symbols and started >= getattr(provider1, "prefer_signals_until", 0):
                 symbols = available
             if symbols:
-                ai_symbol = symbols[int(started // settings1.interval_seconds) % len(symbols)]
+                if not hasattr(self,"last_review"):
+                    self.last_review={}
+                ai_symbol=min(symbols,key=lambda s:self.last_review.get(s,0))
+                self.last_review[ai_symbol]=started
         # Write the scheduled decision last so the dashboard shows the model's actual review.
         for s in sorted(claimed, key=lambda symbol: symbol == ai_symbol):
             obs, d = claimed[s]
@@ -194,7 +217,7 @@ class Runtime:
                     self.journal.use(u,clock());usage_logged=True;out.validate(obs,clock())
                     self.journal.decision("L1",asdict(out),clock())
                     panel.submit(provider1,"L1",obs,d["evidence"],out.direction)
-                    decision=select(obs,out,self.ledger,AISelector(provider2) if provider2 else None,settings2 or ModelSettings("disabled",60),self.journal,clock,exploratory=exploratory,strength=d["strength"],research_context=context)
+                    decision=select(obs,out,self.ledger,AISelector(provider2) if provider2 else None,settings2 or ModelSettings("disabled",60),self.journal,clock,exploratory=exploratory,strength=d["strength"],ticks=d["ticks"],research_context=context)
                     decisions.append(decision);continue
                 except Exception as exc:
                     # No mechanical substitute for unavailable L1.
@@ -224,7 +247,7 @@ class Runtime:
         except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, IndexError) as exc:
             study = {"error":type(exc).__name__}
         return {"status":"FXIII_READ_ONLY_RESEARCH_CYCLE_COMPLETE","feed":{k:v for k,v in feed.items() if k!="observations"},
-                "abstention":study,
+                "abstention":study,"tick_volume":stats,
                 "registered_anchor_count":len(registered),"quotes_recorded":quote_count,"research_evaluations":dict(evaluations),
                 "forecast_counts":dict(forecast_counts),"currency":snapshot,
                 "settled_paths":settled,"selection_count":sum(x.get("strategy_id") is not None for x in decisions),

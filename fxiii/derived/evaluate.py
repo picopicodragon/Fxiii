@@ -49,7 +49,7 @@ def incumbent(rows,family,side):
     if r.get('eligible') is True or r.get('reason')=='Signal already simulated':return 'enter','incumbent_eligible'
     return 'abstain','incumbent_veto'
 
-def evaluate(old, e, now, rule_map=None):
+def evaluate(old, e, now, rule_map=None, *, _checked=None):
     """e は保存済み同時点の観測。旧IDの式がない場合も missing/pending を記録する。
     e の由来を検証するのは入力アダプターの責務。任意JSONは実績として認定しない。
     """
@@ -66,7 +66,8 @@ def evaluate(old, e, now, rule_map=None):
     try:
         require(isinstance(e,dict) and pair(e.get('symbol')) and isinstance(e.get('observation_id'),str) and e['observation_id'],'invalid_observation')
         require(pb.num(now) and valid_origin(e.get('observed_at'),now,180),'observation_stale_or_future')
-        canonical(e)  # NaN/Inf are not valid evidence.
+        if _checked is None:
+            canonical(e)  # NaN/Inf are not valid evidence.
         q=e['quote'];require(valid_origin(q.get('at'),now,120) and q['at']<=e['observed_at'],'invalid_quote_time')
         bid,ask=q['bid'],q['ask'];require(pb.num(bid) and pb.num(ask) and 0<bid<=ask,'invalid_quote')
         require(e.get('market')=='open','market_not_open')
@@ -79,7 +80,7 @@ def evaluate(old, e, now, rule_map=None):
         require(isinstance(ctx,dict),'context_invalid')
         for item in ctx.values():
             require(isinstance(item,dict) and (not item or valid_origin(item.get('at'),now,7200) and item['at']<=e['observed_at']),'context_stale_or_future')
-        frames=frames_checked(e.get('frames',{}),e['observed_at'])
+        frames=frames_checked(e.get('frames',{}),e['observed_at']) if _checked is None else _checked
         if f!='risk':
             gate=anchor.blocked(ctx,True)
             if gate:return ret('blocked',gate)
@@ -172,7 +173,7 @@ def evaluate(old, e, now, rule_map=None):
                 require(qbars and bars,'closed_history_missing')
                 atr=statistics.mean(max(z['h'],a['c'])-min(z['l'],a['c']) for a,z in zip(qbars[-15:],qbars[-14:]))
                 require(atr>0,'range_missing')
-                step=.5 if e['symbol'] in ('USDJPY','AUDJPY') else .05 if e['symbol']=='MXNJPY' else .005
+                step=.05 if e['symbol']=='MXNJPY' else .5 if e['symbol'].endswith('JPY') else .005
                 hit=edge.rounded(bars,step)
                 if hit and hit[0]==x[2] and hit[1]*(hit[2]+hit[1]*step-qbars[-1]['c'])>0:return ret('enter','round_level',hit[1],min(8,4*pb.FRAMES[x[1]]/3600))
                 return ret('abstain','setup_not_met')

@@ -94,6 +94,7 @@ def expected_session(t):
     if 1<=w<=4 and cut<=m<cut+15:return "maintenance"
     return "open"
 
+@lru_cache(maxsize=8192)
 def gap_ok(a,b,sec,off):
     if b-a==sec:return True
     if b-a<=sec or b-a>4*86400 or (b-a)%sec:return False
@@ -123,7 +124,35 @@ def frame(directory,name,off,now):
 def evidence_id(kind,b):
     return kind+":"+sha256(canonical(b).encode("utf-8")).hexdigest()
 
-def collect(root,*,clock=time.time,currency_panel=None):
+def observation(symbol,d,origin,received,frames,identity,off,currency_panel,ticks):
+    quote={"symbol":symbol,"bid":d["bid"],"ask":d["ask"],"origin":origin,"received":received}
+    facts={evidence_id("quote",quote):{"origin":origin,"received":received,"facts":quote}}
+    for f,r in frames.items():
+        # No current unfinished bars. Compact read-only evidence for L1.
+        b=r["bars"][-21:];ret=10000*math.log(b[-1]["c"]/b[0]["c"])
+        x={"frame":f,"closed_at":r["origin"],"return_20_bp":ret,"shape":mood.shape(b,20),"tick_activity":mood.tick_trend(b,f),
+           "last_closed":b[-1]["c"],"bars":len(r["bars"])}
+        facts[evidence_id("frame",{"symbol":symbol,**x})]={"origin":r["origin"],"received":received,"facts":x}
+    if currency_panel:
+        from .currency import context
+        key,snapshot = currency_panel
+        if key==identity and snapshot.get("offset")==off and 0<=received-snapshot["at"]<=60:
+            strength = context(snapshot,symbol)
+            if strength:
+                facts[evidence_id("strength",strength)] = dict(origin=snapshot["at"],received=received,
+                    facts={"currency_strength":strength})
+    if ticks:
+        facts[evidence_id("volume",ticks)]=dict(origin=currency_panel[1]["at"],received=received,
+                                              facts={"tick_volume":ticks})
+    obs=Observation(evidence_id("obs",{"quote":quote,"evidence_ids":sorted(facts)}),symbol,origin,received,d["bid"],d["ask"],tuple(sorted(facts)))
+    obs.validate(received)
+    # Only local price shape, not an AI L1 outlook or a macro claim.
+    view=mood.overview(frames,received)
+    condition="trend" if view["state"] in ("up","down") else "range" if view["state"]=="flat" else "unknown"
+    return {"observation":asdict(obs),"evidence":facts,"frames":frames,"condition":condition,"account_risk_complete":False,
+                 "fundamental_evidence":"unavailable","evidence_class":"prospective_observation"}
+
+def collect(root,*,clock=time.time,currency_panel=None,ticks=None,monitor=None):
     """Read-only market collection. Current bridge filters its own positions;
     it is NOT sufficient evidence of total account risk, therefore positions are not read.
     Only a sanitized local dataset is returned. No order/command/secret access.
@@ -151,35 +180,29 @@ def collect(root,*,clock=time.time,currency_panel=None):
             require((d2["account"],d2["server"],d2["symbol"])==(d["account"],d["server"],d["symbol"]) and (d2["bid"],d2["ask"],d2["epoch"],d2["quote_epoch"],stamp2)==(d["bid"],d["ask"],d["epoch"],d["quote_epoch"],stamp),"state_changed_during_read")
             received=clock()
             require(0<=received-origin<=120,"quote_expired_during_read")
-            quote={"symbol":symbol,"bid":d["bid"],"ask":d["ask"],"origin":origin,"received":received}
-            facts={evidence_id("quote",quote):{"origin":origin,"received":received,"facts":quote}}
-            for f,r in frames.items():
-                # No current unfinished bars. Compact read-only evidence for L1.
-                b=r["bars"][-21:];ret=10000*math.log(b[-1]["c"]/b[0]["c"])
-                x={"frame":f,"closed_at":r["origin"],"return_20_bp":ret,"shape":mood.shape(b,20),"tick_activity":mood.tick_trend(b,f),
-                   "last_closed":b[-1]["c"],"bars":len(r["bars"])}
-                facts[evidence_id("frame",{"symbol":symbol,**x})]={"origin":r["origin"],"received":received,"facts":x}
-            if currency_panel:
-                from .currency import context
-                key,snapshot = currency_panel
-                if key==identity and snapshot.get("offset")==off and 0<=received-snapshot["at"]<=60:
-                    strength = context(snapshot,symbol)
-                    if strength:
-                        facts[evidence_id("strength",strength)] = dict(origin=snapshot["at"],received=received,
-                            facts={"currency_strength":strength})
-            obs=Observation(evidence_id("obs",{"quote":quote,"evidence_ids":sorted(facts)}),symbol,origin,received,d["bid"],d["ask"],tuple(sorted(facts)))
-            obs.validate(received)
-            # Only local price shape, not an AI L1 outlook or a macro claim.
-            view=mood.overview(frames,received)
-            condition="trend" if view["state"] in ("up","down") else "range" if view["state"]=="flat" else "unknown"
-            out[symbol]={"observation":asdict(obs),"evidence":facts,"frames":frames,"condition":condition,"account_risk_complete":False,
-                         "fundamental_evidence":"unavailable","evidence_class":"prospective_observation"}
+            extra=(ticks or {}).get(symbol) if currency_panel and currency_panel[0]==identity and currency_panel[1].get("offset")==off else None
+            out[symbol]=observation(symbol,d,origin,received,frames,identity,off,currency_panel,extra)
             status[symbol]={"state":"ready","frames":health,"frame_errors":problems,"quote_age_seconds":round(received-origin,2),"broker_clock_offset_seconds":off}
         except (ValueError,OSError,KeyError,TypeError,OverflowError) as exc:
             reason=str(exc) if isinstance(exc,ValueError) else ""
             # Built-in parse errors may contain input strings. Never echo them.
             safe={"state_schema","wrong_reference_demo_or_symbol","invalid_quote","stale_state_or_quote","quote_too_old","clock_missing_or_stale","clock_account_or_offset","primary_account_unavailable_or_mismatch","state_changed_during_read","quote_expired_during_read","file_missing_locked_or_invalid:state.csv","file_missing_locked_or_invalid:clock.csv"}
             status[symbol]={"state":"unavailable","reason":reason if reason in safe else "reference_input_invalid"}
+    if monitor and currency_panel and primary and primary==currency_panel[0]:
+        quotes,series=monitor
+        for symbol,q in quotes.items():
+            if symbol in out:
+                continue
+            frames={f:r for f,r in series.get(symbol,{}).items() if len(r["bars"])>=21}
+            received=clock()
+            origin=q["quote_at"]
+            if "H1" not in frames or not 0<=received-origin<=120:
+                status[symbol]={"state":"unavailable","reason":"history_or_quote_unavailable"}
+                continue
+            off=currency_panel[1]["offset"]
+            out[symbol]=observation(symbol,q,origin,received,frames,primary,off,currency_panel,(ticks or {}).get(symbol))
+            status[symbol]=dict(state="ready",frames={f:"ready" for f in frames},
+                                quote_age_seconds=round(received-origin,2),broker_clock_offset_seconds=off)
     return {"mode":"read_only_legacy_demo_market","symbols":status,"observations":out,"account_risk_complete":False,"expected_session":expected_session(clock()),"execution":False}
 
 def run(root,output,*,clock=time.time):

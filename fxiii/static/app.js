@@ -64,6 +64,14 @@ function renderDiscovery(d){
 function renderSkips(){
  const live=state.forward;
  const study=live && Date.now()/1000-live.at<90 ? live.abstention : null;
+ const volume=live && Date.now()/1000-live.at<90 ? live.tick_volume : null;
+ const pairs=volume?.eligible||[];
+ $("volume-state").textContent=pairs.length ? "観測可能 "+pairs.length+" ペア" : "観測待ち";
+ $("volume-pairs").textContent=pairs.map(s=>s+" "+number(volume.activity?.[s])+"倍").join(" ／ ");
+ const basisNames={raw:"未調整",seasonal:"季節調整",price:"価格のみ",missing:"欠測",direct:"出来高"};
+ table($("volume-trials"),["仮説","足","区分","判定","件数","決済","欠測","平均bp","費用2倍bp"],
+   (volume?.trials||[]).map(r=>[r.book,r.frame,basisNames[r.basis],r.accepted==null?"不明":r.accepted?"通過":"見送り",
+      r.n,r.settled,r.missing,number(r.bp),number(r.stress_bp)]));
  const cohort=$("skip-cohort").value;
  const horizon=Number($("skip-horizon").value);
  const names={model_abstained:"AI見送り",interval_wait:"判定周期待ち",layer1_ai_disabled:"第1層無効の記録",

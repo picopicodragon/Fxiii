@@ -40,26 +40,31 @@ def parse(rows, symbol, identity, offset, now):
     require(all(map(finite,(at,age,bid,ask,broker))) and 0<=now-at<=100 and
             age>=0 and age+now-at<=120 and 0<bid<ask and abs(broker-at-offset)<=120,"quote")
     frames = defaultdict(list)
+    history = defaultdict(list)
     for row in rows[1:]:
         require(len(row)==7 and row[0] in universe.FRAMES,"schema")
         frame = row[0]
-        if frame not in WINDOWS:
+        if frame not in ("M5","M15","H1","H4","D1"):
             continue
         t,o,h,l,c,v = map(float,row[1:])
         sec = universe.FRAMES[frame]
         bars = frames[frame]
         require(all(map(finite,(t,o,h,l,c,v))) and 0<l<=min(o,c)<=max(o,c)<=h and v>=0
                 and 0<t<=broker and t%sec==0 and (not bars or t>bars[-1][0]),"bar")
+        require(v.is_integer() and v<=1e9,"ticks")
         if t+sec<=min(broker,at+offset):
             bars.append((int(t),c))
+            history[frame].append(dict(t=int(t),o=o,h=h,l=l,c=c,v=v))
     usable = {}
     for frame,bars in frames.items():
+        if frame not in WINDOWS:
+            continue
         sec = universe.FRAMES[frame]
         last = bars[-(WINDOWS[frame]+1):]
         if (len(last)==WINDOWS[frame]+1 and 0<=now+offset-last[-1][0]-sec<sec
                 and universe.contiguous(last,frame,offset)):
             usable[frame] = last
-    return dict(quote_at=at-age,bid=bid,ask=ask,frames=usable)
+    return dict(quote_at=at-age,bid=bid,ask=ask,frames=usable,history=dict(history))
 
 
 @lru_cache(maxsize=32)
@@ -123,8 +128,9 @@ def record(path, quotes, snapshot, now):
                 bid REAL,ask REAL,settled REAL,net_bp REAL,PRIMARY KEY(symbol,closed));
             CREATE INDEX IF NOT EXISTS pending_trials ON trials(started) WHERE settled IS NULL;
         """)
+        compact={s:{k:v for k,v in q.items() if k!="history"} for s,q in quotes.items()}
         db.execute("INSERT OR IGNORE INTO snapshots VALUES(?,?,?)",
-                   (int(now//60),now,canonical(dict(snapshot,quotes=quotes))))
+                   (int(now//60),now,canonical(dict(snapshot,quotes=compact))))
         hourly = snapshot["frames"].get("H1",{})
         for s,q in quotes.items():
             bid,ask,t = q["bid"],q["ask"],q["quote_at"]

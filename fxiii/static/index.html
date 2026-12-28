@@ -33,6 +33,12 @@
   <details><summary>AIによる提案と反証</summary><div class="tablewrap"><table id="discovery-ai"></table></div></details>
 </section>
 <section>
+  <div class="heading"><h2>ティックボリューム研究</h2><span id="volume-state"></span></div>
+  <p class="note">配信元の価格更新回数を使用。倍率は15分確定足と直前8本の中央値の比。調整可能な場合は同曜日・同時刻で正規化します。仮想損益はスプレッド控除後の平均です。</p>
+  <details><summary>仮想売買・研究の対象ペア</summary><p id="volume-pairs"></p></details>
+  <div class="tablewrap"><table id="volume-trials"></table></div>
+</section>
+<section>
   <div class="heading"><h2>見送りの事後検証</h2>
     <label>集計期間 <select id="skip-cohort"><option value="forward">導入後の観測</option><option value="archive">導入前の再集計</option></select></label>
     <label>保有時間 <select id="skip-horizon"><option value="900">15分</option><option value="3600" selected>1時間</option><option value="14400">4時間</option></select></label>

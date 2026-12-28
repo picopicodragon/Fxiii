@@ -51,7 +51,7 @@ def strength(frames, frame, symbol, n):
     # Leave target out; independent quote observations are not independent currencies.
     # Only connected currencies have a score; no fabricated MXN estimate.
     edges = []
-    for peer in SYMBOLS:
+    for peer in sorted(frames):
         if peer == symbol:
             continue
         bars = aligned(frames, frame, peer, n+1)
@@ -74,7 +74,7 @@ def residual(frames, frame, symbol):
     if not target:
         return None
     peers = []
-    for peer in SYMBOLS:
+    for peer in sorted(frames):
         if peer == symbol:
             continue
         bars = aligned(frames, frame, peer, 30)
