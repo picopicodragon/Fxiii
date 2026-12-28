@@ -12,6 +12,15 @@ from fxiii.ai_budget import Budget, Ledger
 
 
 class PanelTests(unittest.TestCase):
+    def test_announced_break_only(self):
+        from datetime import datetime
+        from fxiii.market_feed import gap_ok, JST
+        a = int(datetime(2026,12,25,14,tzinfo=JST).timestamp()) + 7200
+        b = int(datetime(2026,12,28,7,tzinfo=JST).timestamp()) + 7200
+        self.assertTrue(gap_ok(a,b,3600,7200))
+        self.assertFalse(gap_ok(a-3600,b,3600,7200))
+        self.assertFalse(gap_ok(a,b+3600,3600,7200))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

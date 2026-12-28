@@ -76,6 +76,10 @@ def us_dst_bounds(year):
 
 def expected_session(t):
     d=datetime.fromtimestamp(t,JST);m=d.hour*60+d.minute;w=d.weekday()
+    # Rakuten MT4 https://www.rakuten-sec.co.jp/web/info/info20261202-01.html
+    if (datetime(2026,12,25,15,tzinfo=JST)<=d<datetime(2026,12,28,7,tzinfo=JST)
+            or datetime(2027,1,1,6,55,tzinfo=JST)<=d<datetime(2027,1,4,7,tzinfo=JST)):
+        return "holiday"
     start,end=us_dst_bounds(d.year);cut=355 if start<=t<end else 415
     if w==6 or w==5 and m>=cut:return "weekend"
     if w==0 and m<390:return "weekend"
@@ -86,7 +90,7 @@ def expected_session(t):
 def gap_ok(a,b,sec,off):
     if b-a==sec:return True
     if b-a<=sec or b-a>4*86400 or (b-a)%sec:return False
-    return all(expected_session(t-off) in ("weekend","preopen","maintenance") for t in range(int(a+sec),int(b),60))
+    return all(expected_session(t-off) in ("weekend","preopen","maintenance","holiday") for t in range(int(a+sec),int(b),60))
 
 def frame(directory,name,off,now):
     suffix,sec=FRAMES[name];rr,mtime=stable_read(directory,"bars_"+suffix+".csv")
