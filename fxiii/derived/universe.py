@@ -4,7 +4,9 @@ from statistics import mean
 from collections import defaultdict
 CURRENCIES=("EUR","GBP","AUD","NZD","USD","CAD","CHF","MXN","JPY")
 # 不明な休場時間を挟む履歴は補間しない。
-def scheduled_gap(start,end,sec,offset): return False
+def scheduled_gap(start,end,sec,offset):
+    from ..market_feed import gap_ok
+    return offset in (7200,10800) and gap_ok(int(start-sec),int(end),sec,offset)
 
 FRAMES = {'M5':300,'M30':1800,'M15':900,'H1':3600,'H4':14400,'D1':86400,'W1':604800}
 
@@ -47,10 +49,13 @@ def scores(edges):
     if not neighbors:return {}
     result=dict.fromkeys(sorted(neighbors),0.)
     for _ in range(200):
+        previous=result.copy()
         for c in result:
-            result[c]=mean(result[b]+r for b,r in neighbors[c])
-        center=mean(result.values())
+            result[c]=sum(result[b]+r for b,r in neighbors[c])/len(neighbors[c])
+        center=sum(result.values())/len(result)
         result={c:v-center for c,v in result.items()}
+        if max(abs(result[c]-previous[c]) for c in result)<1e-10:
+            break
     return result
 
 def relative(data,frame,symbol,n=12):

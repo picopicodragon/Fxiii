@@ -21,9 +21,32 @@ function renderGraph(history,ids,field){
  $("historynote").textContent=series.map((s,i)=>"順位"+(i+1)+" "+s.id.slice(0,8)+" ("+s.values.length+"点)").join(" / ")+" · 既知の観測点のみ";
 }
 function setupSettings(){const el=$("modelsettings");el.replaceChildren();for(const [layer,s] of Object.entries(state.settings)){const m=document.createElement("label"),model=document.createElement("input");m.textContent=layer+" モデル";model.name=layer+"_model";model.value=s.model;m.append(model);const t=document.createElement("label"),interval=document.createElement("input");t.textContent=layer+" 周期（秒）";interval.name=layer+"_interval";interval.type="number";interval.min="60";interval.value=s.interval_seconds;t.append(interval);el.append(m,t)}}
+function renderCurrency(data){
+ const frames=data?.frames || {};
+ const names=["M15","H1","H4"];
+ const currencies=["EUR","GBP","AUD","NZD","USD","CAD","CHF","MXN","JPY"];
+ const score=c=>frames.H1?.scores[c] ?? -Infinity;
+ $("currency-state").textContent=data?.state==="observed"
+   ? "配信対象 "+data.listed+" / 36組 · 気配取得 "+data.ready+"組"
+   : data?.state==="closed" ? "休場" : "更新待ち";
+ table($("strength"),["通貨","15分足 × 4","1時間足 × 12","4時間足 × 6"],
+   currencies.sort((a,b)=>score(b)-score(a)).map(c=>[c,...names.map(f=>{
+     const value=frames[f]?.scores[c];
+     return Number.isFinite(value) ? number(value)+" ("+frames[f].counts[c]+")" : "—";
+   })]));
+ const labels={ready:"気配取得",unlisted:"配信対象外",unavailable:"欠測"};
+ table($("pairs"),["ペア","状態","15分足","1時間足","4時間足"],
+   Object.entries(data?.health || {}).map(([s,state])=>[s,labels[state],
+      ...names.map(f=>number(frames[f]?.independent[s]))]));
+ const t=data?.trials;
+ $("currency-trials").textContent=t
+   ? "1時間後の仮想成績 · スプレッド込み平均 "+number(t.mean_bp)+" bp · 確定 "+t.settled+" / "+t.total+"件 · 期限切れ "+t.missing+"件"
+   : "";
+}
 function renderSelection(j){
  const forward = state.forward;
  const fresh = forward && Date.now()/1000 - forward.at < 90;
+ renderCurrency(fresh ? forward.currency : null);
  const roleNames = {L1:"第1層", L2:"第2層", comparison:"独立比較"};
  const roles = Object.entries(forward?.roles || {}).map(([role, config]) =>
    [roleNames[role], config.model, number(config.monthly_jpy), number(config.daily_jpy),

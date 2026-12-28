@@ -234,7 +234,7 @@ def independent_review(client, payload, obs, outlook, options, journal, clock):
     return result
 
 
-def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False):
+def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,strength=None):
     """Run after L1 has independently validated its response. Actual model can
     choose null even if candidates qualify. Never fall back to a mechanical pick.
     exploratory=True is an explicit paper-only experiment, not a qualified decision.
@@ -262,6 +262,9 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False):
             else:
                 payload={"policy":POLICY_VERSION,"instructions":INSTRUCTIONS,"observation":asdict(obs),"outlook":asdict(outlook),
                          "options":[asdict(o) for o in permitted],"mode":result["mode"],"as_of":now}
+                if strength:
+                    review["currency_strength"]=payload["currency_strength"]=strength
+                    payload["instructions"]+=" 通貨強弱は対象ペアを除外した差excluding_target_bpを優先し、欠測を中立扱いしない。"
                 review["payload_sha256"]=digest(payload)
                 try:
                     raw,usage=selector.select_contextual(payload,settings)

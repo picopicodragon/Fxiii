@@ -10,7 +10,7 @@ import statistics
 import time
 from .contracts import Observation, ModelSettings, Usage, require, finite
 from .journal import Journal,canonical
-from . import panel, timesfm
+from . import panel, timesfm, currency
 from .research import ResearchLedger
 from .mesh import core, forecast
 from .derived.registry import placement
@@ -115,7 +115,8 @@ class Runtime:
     def cycle(self,bridge,spread_cap,*,clock=time.time,provider1=None,provider2=None,settings1=None,settings2=None,exploratory=False,cloud_provider=None):
         require(finite(spread_cap) and 0<spread_cap<=10,"invalid_research_spread")
         started=clock();registered=self.seed(started)
-        feed=collect(bridge,clock=clock)
+        key,quotes,snapshot = currency.observe(bridge,self.root/"currency.sqlite3",clock)
+        feed=collect(bridge,clock=clock,currency_panel=(key,snapshot))
         evaluations=Counter();decisions=[];quote_count=0
         peers={k:v["frames"] for k,v in feed["observations"].items()}
         # First collect every current quote, then only sample matured outcomes.
@@ -132,6 +133,9 @@ class Runtime:
             except ValueError:continue
             if not self.claim_cycle(obs,now):continue
             claimed[s] = (obs, d)
+            strength = next((r["facts"]["currency_strength"] for r in d["evidence"].values()
+                             if "currency_strength" in r["facts"]),None)
+            d["strength"] = strength
             frames=d["frames"];h=frames.get("H1",{}).get("bars",[])
             if feed["expected_session"] == "open":
                 status = self.capture_forecast(obs, frames, d["condition"], now, spread_cap)
@@ -152,6 +156,8 @@ class Runtime:
                     "context":{},"volume_features":{"frames":vf,"spread_ok":True,"volatility":None}}
                 # Cannot assume low volatility. Compute same known local range ratio
                 # only from sufficient prior closed history; otherwise volume returns missing.
+                if strength:
+                    evidence["currency_h1"] = currency.hourly_peers(quotes)
                 if len(h)>=35:
                     ranges=[b["h"]-b["l"] for b in h]
                     base=statistics.median(ranges[-35:-15])
@@ -184,7 +190,7 @@ class Runtime:
                     self.journal.use(u,clock());usage_logged=True;out.validate(obs,clock())
                     self.journal.decision("L1",asdict(out),clock())
                     panel.submit(provider1,"L1",obs,d["evidence"],out.direction)
-                    decision=select(obs,out,self.ledger,AISelector(provider2) if provider2 else None,settings2 or ModelSettings("disabled",60),self.journal,clock,exploratory=exploratory)
+                    decision=select(obs,out,self.ledger,AISelector(provider2) if provider2 else None,settings2 or ModelSettings("disabled",60),self.journal,clock,exploratory=exploratory,strength=d["strength"])
                     decisions.append(decision);continue
                 except Exception as exc:
                     # No mechanical substitute for unavailable L1.
@@ -205,7 +211,7 @@ class Runtime:
             self.journal.decision("L2",decision,clock());decisions.append(decision)
         return {"status":"FXIII_READ_ONLY_RESEARCH_CYCLE_COMPLETE","feed":{k:v for k,v in feed.items() if k!="observations"},
                 "registered_anchor_count":len(registered),"quotes_recorded":quote_count,"research_evaluations":dict(evaluations),
-                "forecast_counts":dict(forecast_counts),
+                "forecast_counts":dict(forecast_counts),"currency":snapshot,
                 "settled_paths":settled,"selection_count":sum(x.get("strategy_id") is not None for x in decisions),
                 "selection_reasons":dict(Counter(x["reason"] for x in decisions)),"account_risk_complete":False,"execution":False}
 
