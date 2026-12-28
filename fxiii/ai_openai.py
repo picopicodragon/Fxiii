@@ -68,7 +68,7 @@ class Analyst:
         for r in self.evidence.values():
             require(isinstance(r,dict) and set(r)=={"origin","received","facts"} and 0<r["origin"]<=r["received"]<=obs.received,"evidence_time_invalid")
         result,usage=self.provider.call("L1","outlook",settings,
-            {"observation":asdict(obs),"evidence":self.evidence,"decision_time":self.provider.clock(),"instructions":"与えられた根拠にないファンダメンタル情報を推測・捏造しない。根拠不足ならunknown/UNKNOWNを返す。"},OUTLOOK)
+            {"observation":asdict(obs),"evidence":self.evidence,"decision_time":self.provider.clock(),"instructions":"観測IDをそのまま返し、evidence_idsは入力の証拠IDを正確に引用する。valid_untilはdecision_timeに120秒加えたUTC秒。確信度は0〜1。理由と反証を日本語で簡潔に示す。未取得のファンダメンタル情報を推測しない。根拠不足ならunknown/UNKNOWN。"},OUTLOOK)
         result["evidence_ids"]=tuple(result["evidence_ids"])
         return Outlook(**result),usage
 

@@ -1,6 +1,9 @@
 from datetime import datetime,timezone
 from hashlib import sha256
 import os
+import json
+from unittest.mock import patch
+from fxiii.forward import ResearchProvider, observe
 from pathlib import Path
 import tempfile
 import unittest
@@ -26,6 +29,39 @@ def fixture(root,server="RakutenSecurities-Demo"):
 def hashes(root):return {p.name:sha256(p.read_bytes()).hexdigest() for p in root.iterdir() if p.is_file()}
 
 class MarketTests(unittest.TestCase):
+    def test_forward_consent_latch_and_mock_call(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, OPENAI_API_KEY="synthetic"):
+            root = Path(d)
+            fixture(root / "bridge")
+            rt = Runtime(root)
+            (root / "budget.local.json").write_text('{"monthly_jpy":100}')
+            policy = dict(max_calls_per_day=10, input_jpy_per_million=100, output_jpy_per_million=300,
+                          max_input_tokens=32000, max_output_tokens=1000)
+            (root / "forward.local.json").write_text(json.dumps(dict(model="mock", interval_seconds=900, budget=policy)))
+            provider = ResearchProvider(root, rt)
+            self.assertFalse(provider.ready(NOW))
+            with rt.journal.connect() as db:
+                db.execute("UPDATE control SET value='0' WHERE name='emergency'")
+            with self.assertRaises(FileNotFoundError):
+                provider.ready(NOW)
+            approval = dict(external_communication_approved=True, destination="https://api.openai.com/v1/responses",
+                            scope="Fxiii research L1 outlook and L2 contextual selection",
+                            data=["market observations","derived evidence","strategy options","validation metrics"])
+            (root / "communication-consent.local.json").write_text(json.dumps(approval))
+            def mock(body, key):
+                obs = json.loads(body["input"][1]["content"])["observation"]
+                reply = dict(observation_id=obs["id"], regime="unknown", direction="UNKNOWN",
+                             confidence=0, valid_until=NOW+120, evidence_ids=obs["evidence_ids"], reason="test")
+                return dict(status="completed", usage=dict(input_tokens=100,output_tokens=40),
+                            output=[dict(type="message",content=[dict(type="output_text",text=json.dumps(reply))])])
+            provider.transport = mock
+            provider.clock = lambda: NOW
+            with patch("fxiii.forward.time.time", return_value=NOW):
+                with patch.object(rt, "cycle", side_effect=lambda *args, **kw: Runtime.cycle(rt,*args,clock=lambda:NOW,**kw)):
+                    row = observe(rt, provider, root / "bridge", 2.5)
+            self.assertEqual(row["selection_reasons"], {"outlook_uncertain":1})
+            self.assertFalse(provider.ready(NOW+1))
+            self.assertFalse(row["execution"])
     def test_read_only_sanitized_demo_source(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/"bridge";fixture(root);before=hashes(root)

@@ -75,8 +75,13 @@ def make_server(root,port=8766,archive=None,derived_registry=None):
                     report=r.report(); cat=catalog()
                     cat["direction"]["options"]+=sorted({c["config"]["direction"] for c in report["candidates"] if c["config"]["direction"].startswith("source/derived/")})
                     evaluation = selection_report(j, r, time.time(), latest_only=True)
+                    status = root / "forward-status.local.json"
+                    forward = None
+                    if status.exists():
+                        snapshot = json.loads(status.read_text(encoding="utf-8"))
+                        forward = {k:snapshot.get(k) for k in ("at","model","cycles","failures","ai_failure","quotes_recorded")}
                     return self.data({"mode":"research_only","dispatch":False,"account":None,"risk":"not_connected",
-                        "selection_evaluation":evaluation,
+                        "selection_evaluation":evaluation,"forward":forward,
                         "catalog":cat,"legacy_mapping":native_mapping(),"research":report,"derived_registry":derived,"journal":j.view(),"settings":read_settings(),"archive":archived,"archive_partitions":choices,"budget":budget.report(time.time())})
                 except (OSError,ValueError,KeyError,TypeError):return self.data({"error":"local_data_invalid","dispatch":False},500)
             return self.data({"error":"not_found"},404)
