@@ -7,7 +7,7 @@ from .contracts import require, finite, Usage
 from .journal import canonical
 from .mesh import core, validation as mv
 
-POLICY_VERSION="contextual-selection-v1"
+POLICY_VERSION="contextual-selection-v2"
 # These are preregistered research gates, not expected profits.
 CONTEXT_MIN={"closed":20,"nonoverlap_proxy":10,"days":5}
 MAX_LOOKBACK_DAYS=180
@@ -30,6 +30,23 @@ def global_qualified(m):
 
 def contextual_qualified(m):
     return adequate_data(m) and all(finite(m.get(k)) and m[k]>=n for k,n in CONTEXT_MIN.items()) and all(positive(m.get(k)) for k in ("policy_stress2","policy_stress3","lcb")) and finite(m.get("coverage")) and m["coverage"]>=.9
+
+def qualification(config, condition, state, dirty, overall, local):
+    if dirty:
+        return "exploratory", "dirty_aggregate"
+    if not condition or condition == "unknown":
+        return "exploratory", "local_regime_unknown"
+    if not contextual_qualified(local):
+        return "exploratory", "local_holdout_failed"
+    if state == "research_candidate" and global_qualified(overall):
+        return "qualified", "global_and_local_holdout_pass"
+    # Require a regime fixed at registration and both local paired controls.
+    regimes = {"TREND": ("trend", "relative_trend"), "RANGE": ("range", "relative_range")}
+    if (condition in regimes.get(config["regime"], ())
+            and finite(local.get("random_matched")) and local["random_matched"] >= CONTEXT_MIN["closed"]
+            and positive(local.get("matched_delta")) and positive(local.get("random_delta"))):
+        return "specialist", "registered_regime_and_local_controls_pass"
+    return "exploratory", "global_or_candidate_gate_failed"
 
 def compact_metrics(m):
     return {k:m.get(k) for k in ("closed","nonoverlap_proxy","counts","matched","days","coverage","policy_ev","policy_stress2","policy_stress3","trade_ev","trade_stress2","mid","cost","carry","carry_known","win_rate","pf","drawdown","lcb","matched_delta","random_delta","random_matched","frequency","spread","cost_sessions","signature")}
@@ -93,6 +110,7 @@ class Option:
     spread_bp:float
     status:str
     explanation:str
+    event_at:float
     # Options are never execution authorizations.
 
 def candidates_from_ledger(ledger,obs,now):
@@ -143,12 +161,11 @@ def candidates_from_ledger(ledger,obs,now):
                     g,local=calculate_holdout(history,c,now,obs.symbol,row["horizon"],condition,row["side"],len(cs))
                 except (ValueError,TypeError,KeyError,IndexError,ZeroDivisionError):
                     reject("invalid_validation_evidence");continue
-                status="qualified" if condition!="unknown" and not dirty and c["state"]=="research_candidate" and global_qualified(g) and contextual_qualified(local) else "exploratory"
-                why="global_and_local_holdout_pass" if status=="qualified" else "dirty_aggregate" if dirty else "local_regime_unknown" if condition=="unknown" else "insufficient_or_nonpositive_holdout"
+                status, why = qualification(cfg, condition, c["state"], dirty, g, local)
                 sid="signal:"+digest({"observation":obs.id,"at":row["at"],"side":row["side"],"horizon":row["horizon"],"source":direction,"details":s})
                 hid="validation:"+digest({"as_of":now,"policy":POLICY_VERSION,"candidate":cid,"global":g,"local":local,"scope":[obs.symbol,row["horizon"],condition,row["side"]]})
                 oid=digest([cid,obs.id,row["side"],row["horizon"]])[:24]
-                options.append(Option(oid,cid,direction,row["side"],obs.symbol,row["horizon"],cfg,sid,str(s.get("reason","signal")),hid,condition,g,local,spread,status,why))
+                options.append(Option(oid,cid,direction,row["side"],obs.symbol,row["horizon"],cfg,sid,str(s.get("reason","signal")),hid,condition,g,local,spread,status,why,row["at"]))
     if len(options)>MAX_OPTIONS:
         # Don't silently hide alternatives from the AI in a budget/capacity overflow.
         return [],exclusions+[{"candidate_id":None,"reason":"too_many_simultaneous_options"}],dirty
@@ -211,7 +228,8 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False):
         else:
             opts,excluded,dirty=candidates_from_ledger(ledger,obs,now)
             review.update(options=[asdict(o) for o in opts],exclusions=excluded,dirty_days=dirty)
-            permitted=[o for o in opts if o.status=="qualified" or exploratory is True]
+            permitted=[o for o in opts if o.status in ("qualified", "specialist") or exploratory is True]
+            review["permitted_ids"] = [o.option_id for o in permitted]
             # Old/unqualified evidence can never produce a qualified decision.
             result["considered"]=len(opts);result["permitted"]=len(permitted)
             if not permitted:result["reason"]="no_contextually_qualified_candidate"
@@ -239,6 +257,5 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False):
                         valid_until=min(outlook.valid_until,obs.origin+120))
     except Exception as exc:
         result.update(strategy_id=None,option_id=None,side=None,horizon_seconds=None,status="no_trade",reason="fail_closed:"+type(exc).__name__)
-    journal.decision("L2_REVIEW",review,now)
-    journal.decision("L2",result,clock())
+    journal.record_selection(review, now, result, clock())
     return result

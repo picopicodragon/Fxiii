@@ -95,6 +95,8 @@ def simulate(groups):
     Group competing direction/horizon opportunities at the same symbol/time.
     """
     stats=defaultdict(Track);queue=[];seq=0;chosen=Track();counts=Counter();logs=[]
+    exclusions = Counter()
+    alternatives = []
     for (now,symbol),options in sorted(groups.items()):
         while queue and queue[0][0]<=now:
             _,_,k,x,at=heapq.heappop(queue);stats[k].add(x,at)
@@ -103,7 +105,25 @@ def simulate(groups):
             k=scope(r,c["id"]);s=stats[k]
             # No future result or carry for selecting the candidate. Unknown regime
             # and insufficient history mean hold. Baseline is deliberately not AI.
-            if eligible and k[-1]!="unknown" and s.usable():permitted.append((s.stress2/s.closed,c["id"],r["side"],r["horizon"],r,x,known,s.closed))
+            if not eligible:
+                reason = "gate_or_overlap"
+            elif not k[-1] or k[-1] == "unknown":
+                reason = "unknown_condition"
+            elif s.closed < MIN_CLOSED:
+                reason = "insufficient_closed"
+            elif len(s.days) < MIN_DAYS:
+                reason = "insufficient_days"
+            elif not s.usable():
+                reason = "cost_or_missing"
+            else:
+                reason = None
+                permitted.append((s.stress2/s.closed,c["id"],r["side"],r["horizon"],r,x,known,s.closed))
+            if reason:
+                exclusions[reason] += 1
+            alternatives.append({"at": now, "symbol": symbol, "candidate_id": c["id"],
+                                 "side": r["side"], "horizon": r["horizon"], "excluded": reason,
+                                 "past_closed": s.closed, "known_at": known, "status": x["status"],
+                                 "price_net_bp": x.get("ev"), "carry_bp": x.get("nominal_carry_bp")})
         if permitted:
             best=sorted(permitted,key=lambda v:(-v[0],v[1],v[2],v[3]))[0]
             score,cid,side,horizon,r,x,known,n=best
@@ -118,7 +138,8 @@ def simulate(groups):
                 seq+=1;heapq.heappush(queue,(known,seq,scope(r,c["id"]),x,now))
             elif finite(known) and known==now:
                 seq+=1;heapq.heappush(queue,(math.nextafter(now,math.inf),seq,scope(r,c["id"]),x,now))
-    return {"opportunities":len(groups),"decisions":dict(counts),"selected_results":chosen.report(),"no_trade_control_bp":0.},logs
+    return {"opportunities":len(groups),"decisions":dict(counts),"selected_results":chosen.report(),
+            "candidate_exclusions":dict(exclusions),"alternatives":alternatives,"no_trade_control_bp":0.},logs
 
 def run(snapshot,output):
     mf=json.loads((snapshot/"manifest.json").read_text(encoding="utf-8"))
@@ -136,8 +157,9 @@ def run(snapshot,output):
                 parts.append({"partition":label,"events":0,"registered_candidates":len(cs),"opportunities":0,"decisions":{},"selected_results":Track().report()});continue
             groups,errors=build_trials(rows,cs,max(times))
             part,log=simulate(groups)
+            alternatives = part.pop("alternatives")
             parts.append({"partition":label,"events":len(rows),"registered_candidates":len(cs),"schema_warnings":dict(errors),**part})
-            private.append({"partition":label,"decisions":log})
+            private.append({"partition":label,"decisions":log,"alternatives":alternatives})
     summary={"status":"ARCHIVED_SELECTION_CONTROL_COMPLETE","evidence_class":"archived_non_ai_control_not_forward","policy":POLICY,"min_closed":MIN_CLOSED,"min_days":MIN_DAYS,
              "partitions":parts,"ai_calls":0,"execution":False,
              "limitations":["archived_opportunity_paths_not_broker_backtest","no_ai_selection","retirement_time_applied_other_lifecycle_history_not_reconstructed","carry_not_added_when_unknown","no_real_capital_or_compounding"]}

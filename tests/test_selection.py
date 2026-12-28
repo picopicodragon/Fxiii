@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from fxiii import selection, backtest
+from fxiii import selection, backtest, evaluation
 from fxiii.contracts import Observation,Outlook,ModelSettings,Usage
 from fxiii.journal import Journal
 from fxiii.research import ResearchLedger
@@ -56,6 +56,43 @@ class SelectionTests(unittest.TestCase):
             times=iter([NOW,NOW+1,NOW+121,NOW+121])
             a=selection.run(obs,out,ledger,Choice(),ModelSettings("fake",60,True),j,lambda:next(times),exploratory=True)
             self.assertEqual(a["status"],"no_trade")
+    def test_specialist_requires_registered_scope_and_controls(self):
+        local = dict(closed=20, nonoverlap_proxy=10, days=5, counts={"filled":20},
+                     policy_stress2=2, policy_stress3=1, coverage=1, lcb=1,
+                     matched_delta=1, random_delta=1, random_matched=20)
+        def status(regime="RANGE", dirty=0, **changes):
+            return selection.qualification({"regime": regime}, "range", "retest", dirty,
+                                           {}, {**local, **changes})[0]
+        self.assertEqual(status(), "specialist")
+        self.assertEqual(status("ALL"), "exploratory")
+        self.assertEqual(status("TREND"), "exploratory")
+        self.assertEqual(status(dirty=1), "exploratory")
+        self.assertEqual(status(random_matched=19), "exploratory")
+        self.assertEqual(status(matched_delta=0), "exploratory")
+
+    def test_decision_vs_missing_and_known_outcomes(self):
+        with tempfile.TemporaryDirectory() as d:
+            ledger, journal, obs, outlook = self.setup(d)
+            for mode in ("select", "hold", "invent"):
+                selection.run(obs, outlook, ledger, Choice(mode), ModelSettings("fake", 60, True),
+                              journal, lambda: NOW, exploratory=True)
+            decision, hold = evaluation.report(journal, ledger, NOW)["decisions"]
+            self.assertEqual(hold["comparisons"][0]["status"], "incomplete")
+            with ledger.db() as db:
+                row = db.execute("SELECT * FROM mesh_events").fetchone()
+            horizon = row["horizon"]
+            known = NOW + horizon + 120
+            quotes = [{"at": NOW + t, "bid": 150., "ask": 150.001}
+                      for t in range(1, horizon + 2, 30)]
+            ledger.settle(obs.symbol, row["side"], NOW, horizon, quotes, [], known)
+            before = evaluation.report(journal, ledger, known - 1)
+            self.assertEqual(before["decisions"][0]["comparisons"][0]["status"], "incomplete")
+            report = evaluation.report(journal, ledger, known)
+            self.assertEqual(report["counts"], {"selected":1, "model_abstained":1, "no_valid_model_decision":1})
+            decision, hold = report["decisions"]
+            self.assertLess(decision["comparisons"][0]["price_net_bp"], 0)
+            self.assertGreater(hold["comparisons"][0]["avoided_bp"], 0)
+            self.assertIsNone(decision["results"][decision["selected"]]["with_carry_bp"])
     def test_data_gate_and_known_time(self):
         g={"closed":100,"nonoverlap_proxy":30,"days":20,"random_matched":100,"lcb":1,"policy_stress3":1,
            "policy_stress2":1,"matched_delta":1,"random_delta":1,"coverage":.95,"counts":{"filled":100}}
@@ -90,6 +127,8 @@ class SelectionTests(unittest.TestCase):
             b={**a,"ev":-5,"stress2":-6,"stress3":-7}
             groups[(at,"USDJPY")]=[(r,c,a,at+900,True),(r,d,b,at+900,True)]
         summary,logs=backtest.simulate(groups)
+        self.assertEqual(len(summary["alternatives"]), 74)
+        self.assertGreater(summary["candidate_exclusions"]["insufficient_closed"], 0)
         self.assertGreater(len(logs),0);self.assertTrue(all(x["candidate_id"]=="a" for x in logs))
         final=next(reversed(groups));r,c,x,known,e=groups[final][0]
         groups[final][0]=(r,c,{**x,"ev":-999,"stress2":-999,"stress3":-999},known,e)

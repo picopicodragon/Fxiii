@@ -127,10 +127,15 @@ def collect(root,*,clock=time.time):
             if symbol=="USDJPY":primary=identity
             require(primary is not None and primary==identity,"primary_account_unavailable_or_mismatch")
             off=clock_offset(directory,d,now)
-            frames={};health={}
+            frames={};health={};problems={}
             for f in FRAMES:
                 try:frames[f]=frame(directory,f,off,now);health[f]="ready"
-                except (OSError,ValueError):health[f]="missing_stale_or_unaligned"
+                except (OSError, ValueError, OverflowError) as exc:
+                    health[f] = "missing_stale_or_unaligned"
+                    safe_codes = {"bar_export_stale", "bar_schema", "bar_invalid",
+                                  "short_or_unordered_history", "unclosed_or_stale_bar",
+                                  "noncontiguous_history"}
+                    problems[f] = str(exc) if str(exc) in safe_codes else "bar_input_invalid"
             d2,stamp2,origin2=state(directory,symbol,clock())
             require((d2["account"],d2["server"],d2["symbol"])==(d["account"],d["server"],d["symbol"]) and (d2["bid"],d2["ask"],d2["epoch"],d2["quote_epoch"],stamp2)==(d["bid"],d["ask"],d["epoch"],d["quote_epoch"],stamp),"state_changed_during_read")
             received=clock()
@@ -150,7 +155,7 @@ def collect(root,*,clock=time.time):
             condition="trend" if view["state"] in ("up","down") else "range" if view["state"]=="flat" else "unknown"
             out[symbol]={"observation":asdict(obs),"evidence":facts,"frames":frames,"condition":condition,"account_risk_complete":False,
                          "fundamental_evidence":"unavailable","evidence_class":"prospective_observation"}
-            status[symbol]={"state":"ready","frames":health,"quote_age_seconds":round(received-origin,2),"broker_clock_offset_seconds":off}
+            status[symbol]={"state":"ready","frames":health,"frame_errors":problems,"quote_age_seconds":round(received-origin,2),"broker_clock_offset_seconds":off}
         except (ValueError,OSError,KeyError,TypeError,OverflowError) as exc:
             reason=str(exc) if isinstance(exc,ValueError) else ""
             # Built-in parse errors may contain input strings. Never echo them.
