@@ -29,6 +29,24 @@ def fixture(root,server="RakutenSecurities-Demo"):
 def hashes(root):return {p.name:sha256(p.read_bytes()).hexdigest() for p in root.iterdir() if p.is_file()}
 
 class MarketTests(unittest.TestCase):
+    def test_closed_m5_paired_signals_and_duplicate(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            fixture(root)
+            write(root/"bars_M5.csv", "\n".join(
+                f"{int(NOW)+7200-(40-i)*300}|{100+i}|{101+i}|{99+i}|{100+i}|5" for i in range(40)))
+            rt = Runtime(root/"research")
+            row = rt.cycle(root, 2.5, clock=lambda: NOW)
+            self.assertEqual(row["forecast_counts"], {"admitted":1})
+            with rt.ledger.db() as db:
+                paths = db.execute("SELECT side FROM mesh_events WHERE horizon=900").fetchall()
+            self.assertCountEqual([r["side"] for r in paths], ["BUY","SELL"])
+            write(root/"clock.csv", f"{ACCOUNT}|{int(NOW+7261)}|{int(NOW+61)}")
+            for path in root.glob("*.csv"):
+                os.utime(path, (NOW+61, NOW+61))
+            row = rt.cycle(root, 2.5, clock=lambda: NOW+61)
+            self.assertEqual(row["forecast_counts"], {"already_recorded":1})
+
     def test_forward_consent_latch_and_mock_call(self):
         with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, OPENAI_API_KEY="synthetic"):
             root = Path(d)
@@ -86,6 +104,9 @@ class MarketTests(unittest.TestCase):
             a=rt.cycle(root,2.5,clock=lambda:NOW)
             self.assertEqual(a["registered_anchor_count"],28)
             self.assertEqual(a["quotes_recorded"],1)
+            self.assertEqual(a["forecast_counts"], {"hold":1})
+            with rt.ledger.db() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM forecast_observations").fetchone()[0], 1)
             self.assertEqual(sum(a["research_evaluations"].values()),14,a)
             self.assertEqual(a["selection_count"],0)
             self.assertFalse(a["execution"])

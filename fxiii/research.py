@@ -7,6 +7,9 @@ from .registry import validate_config
 from .contracts import finite, pair, require
 
 SCHEMA="""
+CREATE TABLE IF NOT EXISTS forecast_observations(
+ symbol TEXT, closed_at REAL, observation_id TEXT, received REAL, predictions TEXT,
+ PRIMARY KEY(symbol,closed_at));
 CREATE TABLE IF NOT EXISTS mesh_events(account INTEGER,server TEXT,symbol TEXT,side TEXT,at REAL,horizon INTEGER,
  sources TEXT,features TEXT,selectors TEXT,policy_evidence TEXT,atr REAL,received_at REAL NOT NULL,
  outcome TEXT,known_at REAL,long_outcome TEXT,long_known_at REAL,
@@ -54,6 +57,34 @@ class ResearchLedger:
         with self.db() as db:
             v.initialize(db,self.key,now)
             db.execute("INSERT INTO mesh_events(account,server,symbol,side,at,horizon,sources,features,selectors,policy_evidence,atr,received_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",payload)
+    def capture_forecast(self, obs, now, closed_at, condition, spread, atr, predictions):
+        obs.validate(now)
+        require(0 < closed_at <= obs.received and finite(atr) and atr > 0, "invalid_forecast")
+        signals = {name: predictions[name] for name in ("momentum", "reversal")}
+        with self.db() as db:
+            claim = db.execute("INSERT OR IGNORE INTO forecast_observations VALUES(?,?,?,?,?)",
+                               (obs.symbol, closed_at, obs.id, obs.received, m.encode(signals)))
+            if not claim.rowcount:
+                return "already_recorded"
+            v.initialize(db, self.key, now)
+            admitted = False
+            for name, signal in signals.items():
+                side = signal["action"]
+                if side == "HOLD":
+                    continue
+                require(side in ("BUY", "SELL"), "invalid_prediction")
+                source = {"source/forecast/" + name: {"decision":"accepted", "observation_id":obs.id,
+                          "reason":"closed_M5_return_15m_two_cost_hurdle", "research_only":True,
+                          "expected_bp":signal["expected_bp"]}}
+                db.execute("""INSERT INTO mesh_events(account,server,symbol,side,at,horizon,sources,
+                            features,selectors,policy_evidence,atr,received_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                           (*self.key, obs.symbol, side, now, 900, m.encode(source),
+                            m.encode({"condition":condition,"atr_frame":"M5","closed_at":closed_at,
+                                      "atr_bp":20000*atr/(obs.bid+obs.ask)}),
+                            m.encode({"spread_bp":spread}), "{}", atr, now))
+                admitted = True
+        return "admitted" if admitted else "hold"
+
     def register_derived(self, old, config, now, rule_map=None):
         from .derived.registry import placement
         p=placement(old,rule_map or {})

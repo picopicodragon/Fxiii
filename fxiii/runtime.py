@@ -11,7 +11,7 @@ import time
 from .contracts import Observation, ModelSettings, Usage, require, finite
 from .journal import Journal,canonical
 from .research import ResearchLedger
-from .mesh import core
+from .mesh import core, forecast
 from .derived.registry import placement
 from .derived import volume
 from .market_feed import collect,default_root
@@ -76,6 +76,26 @@ class Runtime:
             last=db.execute("SELECT MAX(at) FROM cycle_receipts WHERE symbol=?",(obs.symbol,)).fetchone()[0]
             if last is not None and now-last<60:return False
             return db.execute("INSERT OR IGNORE INTO cycle_receipts VALUES(?,?,?)",(obs.symbol,obs.id,now)).rowcount==1
+    def capture_forecast(self, obs, frames, condition, now, spread_cap):
+        frame = frames.get("M5")
+        pip = .01 if obs.symbol.endswith("JPY") else .0001
+        if not frame or now - obs.origin > 5 or (obs.ask - obs.bid) / pip > spread_cap:
+            return "unavailable"
+        bars = frame["bars"]
+        if (len(bars) < 15 or not 0 <= obs.received - frame["origin"] <= 300
+                or any(b["t"] - a["t"] != 300 for a, b in zip(bars[-15:], bars[-14:]))):
+            return "unavailable"
+        spread = 20000 * (obs.ask - obs.bid) / (obs.ask + obs.bid)
+        returns = {f"r{minutes}": 10000 * (bars[-1]["c"] / bars[-1-minutes//5]["c"] - 1)
+                   for minutes in (5, 15, 60)}
+        features = forecast.feature_set({obs.symbol: dict(returns, spread=spread)}, obs.symbol)
+        predictions = forecast.prediction(features, [], obs.id)
+        atr = statistics.mean(max(b["h"], a["c"]) - min(b["l"], a["c"])
+                              for a, b in zip(bars[-15:], bars[-14:]))
+        if not finite(atr) or atr <= 0:
+            return "unavailable"
+        return self.ledger.capture_forecast(obs, now, frame["origin"], condition, spread, atr, predictions)
+
     def settle(self,now):
         with self.ledger.db() as db:
             rows=[dict(r) for r in db.execute("SELECT symbol,side,at,horizon,outcome,long_outcome FROM mesh_events WHERE account=? AND server=? AND ((outcome IS NULL AND at+horizon+120<=?) OR (outcome IS NOT NULL AND long_outcome IS NULL AND at+MAX(horizon,86400)+120<=?)) ORDER BY at LIMIT 500",(*self.ledger.key,now,now))]
@@ -103,6 +123,7 @@ class Runtime:
         settled=self.settle(clock())
         self.ledger.tick(clock())
         ai_symbol = None
+        forecast_counts = Counter()
         if provider1 and settings1 and settings1.enabled and feed["expected_session"] == "open" and not self.journal.emergency():
             symbols = sorted(s for s, data in feed["observations"].items()
                              if data["frames"] and started - data["observation"]["origin"] <= 5)
@@ -114,6 +135,9 @@ class Runtime:
             except ValueError:continue
             if not self.claim_cycle(obs,now):continue
             frames=d["frames"];h=frames.get("H1",{}).get("bars",[])
+            if feed["expected_session"] == "open":
+                status = self.capture_forecast(obs, frames, d["condition"], now, spread_cap)
+                forecast_counts[status] += 1
             self.journal.decision("INPUT",{"observation":asdict(obs),"evidence":d["evidence"],"fundamental_evidence":"unavailable"},now)
             if len(h)>=15:
                 atr=statistics.mean(max(b["h"],a["c"])-min(b["l"],a["c"]) for a,b in zip(h[-15:],h[-14:]))
@@ -165,6 +189,7 @@ class Runtime:
             self.journal.decision("L2",decision,clock());decisions.append(decision)
         return {"status":"FXIII_READ_ONLY_RESEARCH_CYCLE_COMPLETE","feed":{k:v for k,v in feed.items() if k!="observations"},
                 "registered_anchor_count":len(registered),"quotes_recorded":quote_count,"research_evaluations":dict(evaluations),
+                "forecast_counts":dict(forecast_counts),
                 "settled_paths":settled,"selection_count":sum(x.get("strategy_id") is not None for x in decisions),
                 "selection_reasons":dict(Counter(x["reason"] for x in decisions)),"account_risk_complete":False,"execution":False}
 
