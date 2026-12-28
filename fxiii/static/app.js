@@ -43,6 +43,24 @@ function renderCurrency(data){
    ? "1時間後の仮想成績 · スプレッド込み平均 "+number(t.mean_bp)+" bp · 確定 "+t.settled+" / "+t.total+"件 · 期限切れ "+t.missing+"件"
    : "";
 }
+function renderDiscovery(d){
+ const families={threshold:"閾値",leader:"先行・遅行",formula:"生成指標",anomaly:"異常値",
+   reverse:"結果からの逆引き",combination:"複合条件",ai:"AI提案"};
+ const stages={holdout:"独立検証待ち",forward:"前向き評価待ち",research_candidate:"研究候補",
+   rejected_holdout:"独立検証不通過",rejected_forward:"前向き不通過",screened:"探索のみ"};
+ const answers={ADD_LOW_SPREAD:"低スプレッド条件",ADD_MOMENTUM:"順張り条件",ADD_REVERSAL:"逆張り条件",
+   FLIP_SIDE:"方向反転",COST:"費用への弱さ",SMALL_SAMPLE:"標本不足",SINGLE_DAY:"日数不足",SELECTION_BIAS:"選択バイアス",PASS:"保留"};
+ $("discovery-state").textContent=({waiting:"入力待ち",collecting:"収集中",research:"研究中",error:"集計異常"})[d?.state]||"更新待ち";
+ $("discovery-counts").textContent=d ? "候補なし "+number(d.counts?.empty||0)+"件 ／ 市場観測 "+number(d.counts?.panel||0)+
+   "件 ／ 直近の探索 "+number(d.trials||0)+"式 ／ 累計 "+Object.entries(d.status||{}).map(([k,v])=>stages[k]+" "+v).join("・") : "";
+ table($("discovery-rules"),["探索","対象","保有","方向","条件","件数","日数","通常","費用2倍","費用3倍","段階"],
+   (d?.choices||[]).map(({rule:r,stats:s,status})=>[families[r.family],r.group[1]+(r.group[0]==="empty"?" 候補なし":" 市場"),
+    r.group[2]/60+"分",r.side?"売":"買",r.tests.map(([name,t,sign])=>name+(sign>0?" > ":" < ")+number(t)).join(" かつ "),
+    s.n,s.days,number(s.net),number(s.stress2),number(s.stress3),stages[status]]));
+ table($("discovery-ai"),["サービス","役割","回答","検証"],(d?.reviews||[]).map(r=>[
+   r.provider,r.role==="propose"?"仮説生成":"反証",answers[r.answer]||r.status,
+   r.counterevidence==null?"—":r.counterevidence?"懸念を確認":"該当なし"]));
+}
 function renderSkips(){
  const live=state.forward;
  const study=live && Date.now()/1000-live.at<90 ? live.abstention : null;
@@ -80,6 +98,7 @@ function renderSelection(j){
  const forward = state.forward;
  const fresh = forward && Date.now()/1000 - forward.at < 90;
  renderCurrency(fresh ? forward.currency : null);
+ renderDiscovery(fresh ? forward.discovery : null);
  const roleNames = {L1:"第1層", L2:"第2層", comparison:"独立比較"};
  const roles = Object.entries(forward?.roles || {}).map(([role, config]) =>
    [roleNames[role], config.model, number(config.monthly_jpy), number(config.daily_jpy),
