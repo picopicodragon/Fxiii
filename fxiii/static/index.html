@@ -4,6 +4,15 @@
 <div class="stats"><article><label>口座損益</label><strong>—</strong><small>MT4未接続</small></article><article><label>保有・未約定</label><strong>—</strong><small>他EA含む口座全体 未確認</small></article><article><label>リスク</label><strong id="risk">停止</strong><small>独立リスク判定</small></article><article><label>前向きメッシュ経路</label><strong id="events">—</strong><small id="backlog">—</small></article></div>
 <section><h2>三層の判断</h2><div class="layers"><article><label>第1層 大局観</label><p id="l1">未判定</p></article><article><label>第2層 戦略選択</label><p id="l2">取引しない</p></article><article><label>第3層 メッシュ研究</label><p id="l3">登録準備中</p></article></div><div id="issues" role="status"></div></section>
 <section>
+  <div class="heading"><h2>通貨強弱</h2><span id="currency-state"></span></div>
+  <p class="note">各通貨の平均をゼロとした変化幅（bp） · 1時間足の強い順 · 括弧内は観測ペア数</p>
+  <div class="tablewrap"><table id="strength"></table></div>
+  <details><summary>全36組の配信状況と対象ペアを除いた強弱差</summary>
+    <div class="tablewrap"><table id="pairs"></table></div>
+  </details>
+  <p id="currency-trials" class="note"></p>
+</section>
+<section>
   <div class="heading"><h2>第2層：AI戦略選択・比較根拠</h2></div>
   <p id="forward" role="status"></p>
   <div class="tablewrap"><table id="ai-roles"></table></div>

@@ -26,6 +26,13 @@ def default_root():
 
 def stable_read(directory,name):
     require(name in ALLOWED,"forbidden_input_filename")
+    return read_rows(directory,name)
+
+def read_rows(directory,name):
+    if name not in ALLOWED:
+        from .currency import DIRECT
+        require(directory.name=="monitor_universe_v2" and
+                (name=="inventory.csv" or name in {s+".csv" for s in DIRECT}),"forbidden_input_filename")
     p=directory/name
     for i in range(3):
         try:
@@ -116,7 +123,7 @@ def frame(directory,name,off,now):
 def evidence_id(kind,b):
     return kind+":"+sha256(canonical(b).encode("utf-8")).hexdigest()
 
-def collect(root,*,clock=time.time):
+def collect(root,*,clock=time.time,currency_panel=None):
     """Read-only market collection. Current bridge filters its own positions;
     it is NOT sufficient evidence of total account risk, therefore positions are not read.
     Only a sanitized local dataset is returned. No order/command/secret access.
@@ -152,6 +159,14 @@ def collect(root,*,clock=time.time):
                 x={"frame":f,"closed_at":r["origin"],"return_20_bp":ret,"shape":mood.shape(b,20),"tick_activity":mood.tick_trend(b,f),
                    "last_closed":b[-1]["c"],"bars":len(r["bars"])}
                 facts[evidence_id("frame",{"symbol":symbol,**x})]={"origin":r["origin"],"received":received,"facts":x}
+            if currency_panel:
+                from .currency import context
+                key,snapshot = currency_panel
+                if key==identity and snapshot.get("offset")==off and 0<=received-snapshot["at"]<=60:
+                    strength = context(snapshot,symbol)
+                    if strength:
+                        facts[evidence_id("strength",strength)] = dict(origin=snapshot["at"],received=received,
+                            facts={"currency_strength":strength})
             obs=Observation(evidence_id("obs",{"quote":quote,"evidence_ids":sorted(facts)}),symbol,origin,received,d["bid"],d["ask"],tuple(sorted(facts)))
             obs.validate(received)
             # Only local price shape, not an AI L1 outlook or a macro claim.

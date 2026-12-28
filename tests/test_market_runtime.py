@@ -29,6 +29,49 @@ def fixture(root,server="RakutenSecurities-Demo"):
 def hashes(root):return {p.name:sha256(p.read_bytes()).hexdigest() for p in root.iterdir() if p.is_file()}
 
 class MarketTests(unittest.TestCase):
+    def test_currency_panel_forward_and_identity(self):
+        from fxiii import currency
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            bridge=root/"bridge"
+            fixture(bridge)
+            folder=bridge/"monitor_universe_v2"
+            active={"USDJPY","AUDUSD","AUDJPY","MXNJPY"}
+            head=f"{ACCOUNT}|RakutenSecurities-Demo"
+            inventory=[f"universe-v2|{head}|{NOW}"]
+            for s in currency.DIRECT:
+                inventory.append(f"{s}|{int(s in active)}|0"+"|1"*10)
+            write(folder/"inventory.csv","\n".join(inventory))
+            for s in active:
+                rows=[f"monitor-v1|{head}|{s}|{NOW}|0|100|100.01|{NOW+7200}"]
+                for i in range(13):
+                    close=100+i*(.02 if s=="AUDJPY" else .01)
+                    rows.append(f"H1|{int(NOW)+7200-(13-i)*3600}|100|101|99|{close}|10")
+                write(folder/(s+".csv"),"\n".join(rows))
+            runtime=Runtime(root)
+            result=runtime.cycle(bridge,2.5,clock=lambda:NOW)
+            panel=result["currency"]
+            self.assertEqual(len(panel["health"]),36)
+            self.assertEqual(panel["ready"],4)
+            hourly=panel["frames"]["H1"]
+            self.assertAlmostEqual(sum(hourly["scores"].values()),0,places=3)
+            self.assertNotIn("MXNJPY",hourly["independent"])
+            self.assertGreater(hourly["independent"]["USDJPY"],0)
+            self.assertEqual(panel["trials"]["total"],3)
+            with runtime.journal.connect() as db:
+                record=db.execute("SELECT payload FROM decisions WHERE layer='INPUT'").fetchone()[0]
+                self.assertIn("excluding_target_bp",record)
+                self.assertNotIn("RakutenSecurities",record)
+            data={s:dict(bid=101,ask=101.01,quote_at=NOW+3600) for s in active}
+            trials=currency.record(root/"currency.sqlite3",data,{"frames":{}},NOW+3600)
+            self.assertEqual(trials["settled"],3)
+            write(folder/"AUDUSD.csv","monitor-v1|0|wrong|AUDUSD|0|0|1|2|3")
+            _,_,_,panel=currency.read(bridge,lambda:NOW)
+            self.assertEqual(panel["health"]["AUDUSD"],"unavailable")
+            self.assertNotIn("USDJPY",panel["frames"]["H1"]["independent"])
+            with self.assertRaises(ValueError):
+                currency.inventory([r.split("|") for r in inventory],(ACCOUNT,"RakutenSecurities-Demo"),NOW+151)
+
     def test_closed_m5_paired_signals_and_duplicate(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

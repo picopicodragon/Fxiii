@@ -207,6 +207,15 @@ def universe_signal(e,x,frames,now,spread,ret):
         panel[symbol]={'clock_offset':next(iter(offsets)),'frames':{f:[(b['t'],b['c']) for b in r['bars']] for f,r in fs.items()}}
     symbol=e['symbol']; family,tf=x[:2]; horizon={'M15':2,'H1':6,'H4':12,'D1':24}.get(tf,2)
     if symbol not in panel:return ret('missing','panel_missing')
+    if tf=="H1" and "currency_h1" in e:
+        off=panel[symbol]["clock_offset"]
+        for peer,bars in e["currency_h1"].items():
+            if peer==symbol or not pair(peer) or len(bars)!=13:
+                continue
+            if (all(type(t) is int and t%3600==0 and pb.num(c) and c>0 for t,c in bars)
+                    and 0<=e["observed_at"]-(bars[-1][0]+3600-off)<3600
+                    and universe.contiguous(bars,"H1",off)):
+                panel[peer]={"clock_offset":off,"frames":{"H1":bars}}
     if family=='SESSION':
         q={**panel[symbol],'at':e['quote']['at'],'broker':e['quote']['at']+panel[symbol]['clock_offset']}
         for book,_,action,trend in universe.session_signals(q,now):
