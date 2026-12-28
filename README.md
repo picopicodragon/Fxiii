@@ -1,10 +1,12 @@
 # Fxiii
-Windows向けFX研究・自動売買システムの新規プロジェクト。現在は **v0.4.1 研究専用・発注不可**。自動テストはGitHub Actionsで実施する。
+Windows向けFX研究・自動売買システムの新規プロジェクト。現在は **v0.4.2 研究専用・発注不可**。自動テストはGitHub Actionsで実施する。
 
 - 唯一の現行仕様: [docs/SPECIFICATION.md](docs/SPECIFICATION.md)
 - 調査・移行判断: [docs/RESEARCH_MIGRATION.md](docs/RESEARCH_MIGRATION.md)
 - 引き継ぎ: [docs/HANDOVER.md](docs/HANDOVER.md)
 - 原本台帳: [docs/source-manifest.json](docs/source-manifest.json)
+
+旧仮想決済の照合は `python -m fxiii.exit_replay --snapshot <snapshot> --output <新規ディレクトリ>`。独立反証は `python -m fxiii.holdout --input <ローカルJSON> --output <新規ディレクトリ>`。入力は kind（native または rrl）、as_of（UTC秒）、rows、rrl の場合は start（登録UTC秒）。各行の契約は [holdout.py](fxiii/holdout.py) と仕様2.1.2を参照。
 
 Python 3.13 / 標準ライブラリのみ。ローカル起動（Windows含む）:
 ```powershell

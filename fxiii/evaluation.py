@@ -54,28 +54,34 @@ def compare(decision, options, results):
         control = min(ids, key=lambda i: digest([decision["observation_id"], i]))
         scores = {o["option_id"]: o["contextual_validation"].get("policy_stress2") for o in group}
         ranked = min(ids, key=lambda i: (-scores[i], i)) if all(map(finite, scores.values())) else None
+        carry_net = {i: 0. if results[i]["status"] == "cancelled" else results[i]["with_carry_bp"]
+                     for i in ids}
+        carry_complete = all(map(finite, carry_net.values()))
         comparisons.append({
             "ids": ids, "status": "matched", "price_net_bp": actual,
             "delta_vs_flat_bp": actual, "delta_vs_equal_weight_bp": actual - mean(values.values()),
             "delta_vs_random_bp": actual - values[control],
             "delta_vs_past_leader_bp": actual - values[ranked] if ranked else None,
             "delta_vs_option_bp": {i: actual - v for i, v in values.items() if i != selected},
+            "price_order": sorted(ids, key=lambda i: (-values[i], i)),
+            "carry_inclusive_order": sorted(ids, key=lambda i: (-carry_net[i], i)) if carry_complete else None,
             "avoided_bp": mean(max(0., -v) for v in values.values()) if selected is None else None,
             "missed_bp": mean(max(0., v) for v in values.values()) if selected is None else None,
         })
     return comparisons
 
 
-def report(journal, ledger, cutoff):
+def report(journal, ledger, cutoff, *, latest_only=False):
     rows = []
     counts = Counter()
     with journal.connect() as audit, ledger.db() as db:
         db.execute("BEGIN")
+        order = "ORDER BY d.id DESC LIMIT 1" if latest_only else "ORDER BY d.id"
         pairs = audit.execute("""
             SELECT d.id, d.payload, r.payload AS review FROM decisions d
             LEFT JOIN decisions r ON r.id=d.id-1 AND r.layer='L2_REVIEW'
-            WHERE d.layer='L2' AND d.at<=? ORDER BY d.id
-        """, (cutoff,))
+            WHERE d.layer='L2' AND d.at<=?
+        """ + order, (cutoff,))
         for pair in pairs:
             decision = json.loads(pair["payload"])
             review = json.loads(pair["review"] or "{}")

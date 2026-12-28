@@ -233,6 +233,7 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False):
             # Old/unqualified evidence can never produce a qualified decision.
             result["considered"]=len(opts);result["permitted"]=len(permitted)
             if not permitted:result["reason"]="no_contextually_qualified_candidate"
+            elif journal.emergency():result["reason"]="emergency_stop"
             elif not settings.enabled or selector is None:result["reason"]="layer2_ai_disabled"
             else:
                 payload={"policy":POLICY_VERSION,"instructions":INSTRUCTIONS,"observation":asdict(obs),"outlook":asdict(outlook),
@@ -257,5 +258,4 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False):
                         valid_until=min(outlook.valid_until,obs.origin+120))
     except Exception as exc:
         result.update(strategy_id=None,option_id=None,side=None,horizon_seconds=None,status="no_trade",reason="fail_closed:"+type(exc).__name__)
-    journal.record_selection(review, now, result, clock())
-    return result
+    return journal.record_selection(review, now, result, clock())

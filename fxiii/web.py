@@ -4,6 +4,7 @@ from urllib.parse import urlsplit,parse_qs
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from .journal import Journal
+from .evaluation import report as selection_report
 from .research import ResearchLedger
 from .registry import catalog,native_mapping
 from .contracts import ModelSettings
@@ -73,7 +74,9 @@ def make_server(root,port=8766,archive=None,derived_registry=None):
                         if derived.get("status")!="DERIVED_REGISTRY_VERIFIED" or derived.get("execution") is not False:raise ValueError("derived_registry_invalid")
                     report=r.report(); cat=catalog()
                     cat["direction"]["options"]+=sorted({c["config"]["direction"] for c in report["candidates"] if c["config"]["direction"].startswith("source/derived/")})
+                    evaluation = selection_report(j, r, time.time(), latest_only=True)
                     return self.data({"mode":"research_only","dispatch":False,"account":None,"risk":"not_connected",
+                        "selection_evaluation":evaluation,
                         "catalog":cat,"legacy_mapping":native_mapping(),"research":report,"derived_registry":derived,"journal":j.view(),"settings":read_settings(),"archive":archived,"archive_partitions":choices,"budget":budget.report(time.time())})
                 except (OSError,ValueError,KeyError,TypeError):return self.data({"error":"local_data_invalid","dispatch":False},500)
             return self.data({"error":"not_found"},404)
