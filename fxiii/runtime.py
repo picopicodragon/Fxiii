@@ -10,6 +10,7 @@ import statistics
 import time
 from .contracts import Observation, ModelSettings, Usage, require, finite
 from .journal import Journal,canonical
+from . import panel, timesfm
 from .research import ResearchLedger
 from .mesh import core, forecast
 from .derived.registry import placement
@@ -111,7 +112,7 @@ class Runtime:
             self.ledger.settle(r["symbol"],r["side"],r["at"],r["horizon"],qs,ctx,now,long=long)
             count+=1
         return count
-    def cycle(self,bridge,spread_cap,*,clock=time.time,provider1=None,provider2=None,settings1=None,settings2=None,exploratory=False):
+    def cycle(self,bridge,spread_cap,*,clock=time.time,provider1=None,provider2=None,settings1=None,settings2=None,exploratory=False,cloud_provider=None):
         require(finite(spread_cap) and 0<spread_cap<=10,"invalid_research_spread")
         started=clock();registered=self.seed(started)
         feed=collect(bridge,clock=clock)
@@ -120,6 +121,7 @@ class Runtime:
         # First collect every current quote, then only sample matured outcomes.
         if feed["expected_session"]=="open":
             for d in feed["observations"].values():quote_count+=self.ingest_quote(d)
+            timesfm.schedule(cloud_provider, peers)
         settled=self.settle(clock())
         self.ledger.tick(clock())
         claimed = {}
@@ -181,6 +183,7 @@ class Runtime:
                     require(u.layer=="L1" and u.operation=="outlook" and u.model==settings1.model,"usage_scope")
                     self.journal.use(u,clock());usage_logged=True;out.validate(obs,clock())
                     self.journal.decision("L1",asdict(out),clock())
+                    panel.submit(provider1,"L1",obs,d["evidence"],out.direction)
                     decision=select(obs,out,self.ledger,AISelector(provider2) if provider2 else None,settings2 or ModelSettings("disabled",60),self.journal,clock,exploratory=exploratory)
                     decisions.append(decision);continue
                 except Exception as exc:
