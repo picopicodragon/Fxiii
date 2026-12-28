@@ -85,7 +85,15 @@ class PanelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             timesfm.run(provider,series,query)
         provider.cloud_enabled=True
+        import sqlite3
+        with sqlite3.connect(self.root/"timesfm.sqlite3") as db:
+            db.execute("CREATE TABLE forecasts(symbol,origin,issued,target,base,predicted,actual,job)")
+            db.execute("INSERT INTO forecasts VALUES('USDJPY',1,2,3601,100,101,NULL,0)")
+        db.close()
+        self.assertEqual(timesfm.report(provider)["series"][0]["model"], "TimesFM 2.5")
         timesfm.run(provider,series,query)
+        self.assertEqual({r["model"] for r in timesfm.report(provider)["series"]},
+                         {"TimesFM 2.5","TimesFM 3.0"})
         self.assertEqual(timesfm.report(provider)["latest_job"]["status"],"cloud_received")
         self.assertEqual(ledger.report(now)["reserved_unknown_jpy"],2.5)
         with self.assertRaisesRegex(ValueError,"monthly_budget_gate"):

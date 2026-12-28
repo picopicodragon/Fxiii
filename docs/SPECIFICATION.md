@@ -2,6 +2,7 @@
 2026-12-28 / v0.4.3 独立比較とGoogle Cloud共通予算
 
 ## v0.4.3 追加比較の境界
+- モデル更新時はTimesFM 3.0（プレビュー）も下記2.5と同条件で選択可。承認ファイルのmodelで指定し、同一の入力上限・予算・間隔を適用。予測の集計はモデル別。比較AIの送信間隔と失敗休止は経路ごとのモデル別、90秒・24時間枠は各社共通。無料経路は提供元とサブ経路を固定可能。
 - [楽天MT4公式日程](https://www.rakuten-sec.co.jp/web/info/info20261202-01.html) の2026年クリスマスと2027年元日休場は既知の中断とし、取引時間の欠測を連結しない。価格補間なし。
 - 旧 ai_multiprovider の環境変数と互換の Groq / Gemini / Cloudflare / OpenRouter。既定無効。Fxiiiのローカル panel.local.json に scope=anonymous-returns-and-option-statistics-v1、free_only_verified=true、approved_models（小文字サービス名から承認モデルへの対応）が必要。無料枠の継続と学習利用条件は利用者確認。旧停止・合成限定は維持。OpenRouterはさらに承認経路 openrouter_route 固定、:free、代替経路禁止。キーを複製しない。
 - 主回答を検証後、追加各社に並列照会する。L1は足別20本変化率、L2はL1方向と匿名の候補番号、方向、秒数、局面統計のみ。主回答本文や戦略定義は渡さない。縮約入力なので主モデルとの一致率を性能差と解釈しない。失敗・期限切れは票に含めず、主判定を上書きしない。24時間上限を各層に等分し、失敗後1時間休止。panel.sqlite3 とローカル稼働状態に集計。

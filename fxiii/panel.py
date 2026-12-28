@@ -35,7 +35,7 @@ def route(root, name):
             and os.getenv(prefix + "PAUSED", "0") == "0"
             and os.getenv(prefix + "SYNTHETIC_ONLY", "0") == "0", "route_disabled")
     if name == "openrouter":
-        require(model.endswith(":free") and re.fullmatch("[a-z0-9-]+", os.getenv(prefix+"ROUTE", "")),
+        require(model.endswith(":free") and re.fullmatch("[a-z0-9-]+(?:/[a-z0-9-]+)?", os.getenv(prefix+"ROUTE", "")),
                 "free_route_required")
         require(config["openrouter_route"] == os.environ[prefix+"ROUTE"], "route_changed")
     if name == "cloudflare":
@@ -66,16 +66,20 @@ def compact(layer, data):
 def request(name, model, message):
     host, path, key, _ = ROUTES[name]
     body = {"model":model, "messages":[{"role":"user","content":message}], "max_tokens":500}
+    if name=="gemini" and model=="gemini-4-hydrogen":
+        body["reasoning_effort"] = "low"
     if name == "cloudflare":
         path = path.format(os.environ["CLOUDFLARE_ACCOUNT_ID"])
     if name == "openrouter":
+        if model=="z-ai/glm-5.3:free":
+            body["reasoning"] = {"effort":"low"}
         body["provider"] = {"only":[os.environ["FXII_OPENROUTER_ROUTE"]], "allow_fallbacks":False,
                             "data_collection":"deny", "max_price":{"prompt":0,"completion":0}}
     with closing(HTTPSConnection(host, timeout=12)) as conn:
         conn.request("POST", path, canonical(body).encode(), {"Content-Type":"application/json",
                                                              "Authorization":"Bearer "+os.environ[key]})
         res = conn.getresponse()
-        require(res.status == 200, "http_failure")
+        require(res.status == 200, "http_"+str(res.status))
         raw = res.read(65537)
         require(len(raw) <= 65536, "oversize")
         result = json.loads(raw)
@@ -93,9 +97,9 @@ def vote(root, journal, name, model, layer, obs, message, labels, identities, pr
         now = time.time()
         with db:
             db.execute("BEGIN IMMEDIATE")
-            count,last,failed = db.execute("""SELECT count(*),max(CASE WHEN layer=? THEN started END),
-                max(CASE WHEN status='failed' THEN started END) FROM votes
-                WHERE provider=? AND started>?""", (layer,name,now-86400)).fetchone()
+            count,last,failed = db.execute("""SELECT count(*),max(CASE WHEN layer=? AND model=? THEN started END),
+                max(CASE WHEN model=? AND status LIKE 'failed%' THEN started END) FROM votes
+                WHERE provider=? AND started>?""", (layer,model,model,name,now-86400)).fetchone()
             # Reserve half of the quota for each layer, including failed attempts.
             used = db.execute("SELECT count(*) FROM votes WHERE provider=? AND layer=? AND started>?",
                               (name,layer,now-86400)).fetchone()[0]
@@ -120,6 +124,9 @@ def vote(root, journal, name, model, layer, obs, message, labels, identities, pr
                 choice, status = identities[labels.index(answer)], "valid"
             else:
                 status = "expired"
+        except ValueError as exc:
+            if re.fullmatch("http_[0-9]{3}|incomplete|oversize",str(exc)):
+                status = "failed_"+str(exc)
         except Exception:
             pass  # Never persist raw response, HTTP details or secrets.
         with db:
