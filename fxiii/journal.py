@@ -27,6 +27,13 @@ class Journal:
         finally: db.close()
     def decision(self,layer,payload,at=None):
         with self.connect() as db: db.execute("INSERT INTO decisions(at,layer,payload) VALUES(?,?,?)",(time.time() if at is None else at,layer,canonical(payload)))
+    def record_selection(self, review, started, result, finished):
+        with self.connect() as db:
+            db.executemany("INSERT INTO decisions(at,layer,payload) VALUES(?,?,?)", [
+                (started, "L2_REVIEW", canonical(review)),
+                (finished, "L2", canonical(result)),
+            ])
+
     def use(self,usage,at):
         usage.validate()
         with self.connect() as db:

@@ -35,6 +35,9 @@ class MarketTests(unittest.TestCase):
             self.assertNotIn("RakutenSecurities-Demo",canonical(feed))
             self.assertNotIn('"account":',canonical(feed))
             self.assertEqual(before,hashes(root))
+            write(root/"bars_H1.csv", "bad|private")
+            status = collect(root, clock=lambda: NOW)["symbols"]["USDJPY"]
+            self.assertEqual(status["frame_errors"]["H1"], "bar_schema")
             fixture(root,server="real")
             self.assertEqual(collect(root,clock=lambda:NOW)["observations"],{})
             fixture(root)

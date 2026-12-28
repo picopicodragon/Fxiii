@@ -150,9 +150,10 @@ class Runtime:
                 reason="layer1_ai_disabled"
             try:options,exclusions,dirty=candidates_from_ledger(self.ledger,obs,clock())
             except (ValueError,TypeError,KeyError):options,exclusions,dirty=[],[{"reason":"candidate_evidence_unavailable"}],None
-            self.journal.decision("L2_REVIEW",{"observation_id":obs.id,"symbol":s,"options":[asdict(x) for x in options],"exclusions":exclusions,"dirty_days":dirty,"outlook":None},clock())
+            review={"observation_id":obs.id,"symbol":s,"options":[asdict(x) for x in options],"exclusions":exclusions,"dirty_days":dirty,"outlook":None}
             decision={"observation_id":obs.id,"symbol":s,"strategy_id":None,"status":"no_trade","reason":reason,"considered":len(options),"permitted":0,"dispatch":False}
-            self.journal.decision("L2",decision,clock());decisions.append(decision)
+            self.journal.record_selection(review, now, decision, clock())
+            decisions.append(decision)
         if not feed["observations"]:
             decision={"strategy_id":None,"status":"no_trade","reason":"market_observation_unavailable","dispatch":False}
             self.journal.decision("L2",decision,clock());decisions.append(decision)
@@ -176,5 +177,8 @@ def main():
     data={**history[-1],"cycles":len(history),"paid_ai_calls":0,"dispatch":False}
     (a.output/"summary.json").write_text(canonical(data),encoding="utf-8")
     (a.output/"cycles.local.json").write_text(canonical(history),encoding="utf-8")
+    from .evaluation import report
+    evaluation = report(rt.journal, rt.ledger, time.time())
+    (a.output/"selection.local.json").write_text(canonical(evaluation), encoding="utf-8")
     print(json.dumps(data,ensure_ascii=False,indent=2))
 if __name__=="__main__":main()
