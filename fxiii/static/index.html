@@ -26,6 +26,13 @@
   <div class="tablewrap"><table id="evaluation-options"></table></div>
 </section>
 <section>
+  <div class="heading"><h2>未知シグナルの探索</h2><span id="discovery-state"></span></div>
+  <p id="discovery-counts"></p>
+  <p class="note">探索期間の仮説と平均損益（bp）。登録後1日を空け、28日間の独立検証と28日間の前向き評価を順に行います。</p>
+  <div class="tablewrap"><table id="discovery-rules"></table></div>
+  <details><summary>AIによる提案と反証</summary><div class="tablewrap"><table id="discovery-ai"></table></div></details>
+</section>
+<section>
   <div class="heading"><h2>見送りの事後検証</h2>
     <label>集計期間 <select id="skip-cohort"><option value="forward">導入後の観測</option><option value="archive">導入前の再集計</option></select></label>
     <label>保有時間 <select id="skip-horizon"><option value="900">15分</option><option value="3600" selected>1時間</option><option value="14400">4時間</option></select></label>

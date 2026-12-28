@@ -20,12 +20,15 @@ ROUTES = {
     "openrouter": ("openrouter.ai", "/api/v1/chat/completions", "OPENROUTER_API_KEY", 20),
 }
 SCOPE = "anonymous-returns-and-option-statistics-v1"
+DISCOVERY_SCOPE = "anonymous-discovery-aggregates-v1"
 POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="comparison")
 
 
-def route(root, name):
+def route(root, name, *, discovery=False):
     config = json.loads((root / "panel.local.json").read_text(encoding="utf-8-sig"))
     prefix = "FXII_" + name.upper() + "_"
+    if discovery:
+        require(config.get("discovery_scope")==DISCOVERY_SCOPE,"discovery_disabled")
     model = os.getenv(prefix + "MODEL", "")
     require(not (root/"forward.stop").exists()
             and config["scope"] == SCOPE and config["free_only_verified"] is True
@@ -109,6 +112,8 @@ def vote(root, journal, name, model, layer, obs, message, labels, identities, pr
                                 (name,now-90)).fetchone()[0]
             if recent>=min(1 if name=="openrouter" else 2,int(os.environ["FXII_"+name.upper()+"_MINUTE_CALLS"])):
                 return
+            if layer=="discovery":
+                spacing=86400
             if (count>=cap or used>=cap//2 or (last and now-last<spacing) or (failed and now-failed<3600)
                     or journal.emergency() or not 0<=now-obs.origin<=120):
                 return
@@ -116,7 +121,7 @@ def vote(root, journal, name, model, layer, obs, message, labels, identities, pr
                        (name,model,layer,obs.id,now,sha256(message.encode()).hexdigest(),primary))
         status, choice, tokens = "failed", None, None
         try:
-            require(route(root,name)==model and not journal.emergency(), "paused")
+            require(route(root,name,discovery=layer=="discovery")==model and not journal.emergency(), "paused")
             answer, total = transport(name,model,message)
             require(answer in labels, "invalid_vote")
             tokens = total if type(total) is int and 0<=total<1000000 else None

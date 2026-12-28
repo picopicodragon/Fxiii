@@ -8,7 +8,7 @@ import time
 
 from .ai_budget import Budget, Ledger
 from .ai_openai import Provider
-from . import panel, timesfm
+from . import panel, timesfm, discovery
 from .contracts import ModelSettings, require
 from .journal import canonical
 from .market_feed import default_root
@@ -129,6 +129,7 @@ def main():
                 row = {"error": type(exc).__name__, "execution": False}
             roles = {}
             if provider:
+                row["discovery"] = discovery.schedule(runtime)
                 try:
                     row["panel"] = panel.report(root)
                     row["timesfm"] = timesfm.report(provider)

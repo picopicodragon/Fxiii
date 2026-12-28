@@ -79,7 +79,7 @@ def make_server(root,port=8766,archive=None,derived_registry=None):
                     forward = None
                     if status.exists():
                         snapshot = json.loads(status.read_text(encoding="utf-8"))
-                        forward = {k:snapshot.get(k) for k in ("at","model","roles","cycles","failures","ai_failure","quotes_recorded","currency","abstention")}
+                        forward = {k:snapshot.get(k) for k in ("at","model","roles","cycles","failures","ai_failure","quotes_recorded","currency","abstention","discovery")}
                     return self.data({"mode":"research_only","dispatch":False,"account":None,"risk":"not_connected",
                         "selection_evaluation":evaluation,"forward":forward,
                         "catalog":cat,"legacy_mapping":native_mapping(),"research":report,"derived_registry":derived,"journal":j.view(),"settings":read_settings(),"archive":archived,"archive_partitions":choices,"budget":budget.report(time.time())})
