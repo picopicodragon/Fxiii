@@ -46,11 +46,11 @@ class Journal:
         with self.connect() as db:return db.execute("SELECT value FROM control WHERE name='emergency'").fetchone()[0]=="1"
     def view(self):
         with self.connect() as db:
-            latest=db.execute("SELECT at,payload FROM decisions WHERE layer='L2' ORDER BY id DESC LIMIT 1").fetchone()
-            chosen={"at":latest["at"],"payload":json.loads(latest["payload"])} if latest else None
+            latest=db.execute("SELECT id,at,payload FROM decisions WHERE layer='L2' ORDER BY id DESC LIMIT 1").fetchone()
+            chosen={"id":latest["id"],"at":latest["at"],"payload":json.loads(latest["payload"])} if latest else None
             review=None
             if chosen and chosen["payload"].get("observation_id"):
-                for r in db.execute("SELECT at,payload FROM decisions WHERE layer='L2_REVIEW' ORDER BY id DESC LIMIT 30"):
+                for r in db.execute("SELECT at,payload FROM decisions WHERE layer='L2_REVIEW' AND id<? ORDER BY id DESC LIMIT 30", (latest["id"],)):
                     payload=json.loads(r["payload"])
                     if payload.get("observation_id")==chosen["payload"]["observation_id"]:
                         review={"at":r["at"],"payload":payload};break

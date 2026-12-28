@@ -89,12 +89,27 @@ def advance_native(position, quote, now, *, contexts=None,moods=None):
         r.update(closed=at,exit=price,reason=reason,price_pnl_jpy=fx,nominal_carry_jpy=swap,broker_settlement_verified=False)
     return r
 
+EXIT_ARMS = ("TIME", "THESIS", "TRAIL", "TARGET", "STAGNATION", "EXHAUSTION",
+             "REVERSAL", "ADAPTIVE", "PARTIAL", "BREAKEVEN")
+
+
 def partial_path(symbol,side,risk,deadline,quotes,*,carry_by_at=None):
-    """旧exit_research_v2 PARTIALの純粋な半量決済試行。
+    return exit_path(symbol, side, risk, deadline, quotes, arm="PARTIAL", carry_by_at=carry_by_at)
+
+
+def exit_path(symbol, side, risk, deadline, quotes, *, arm, regime=None, thesis_at=None,
+              carry_by_at=None, recorded_thesis_absent=False):
+    """旧exit_research_v2 の共通決済経路。先頭気配での仮想約定から評価する。
     価格・スプレッド・1bp費用・キャリーを分離。期限前に終われば未決済。
     """
-    if side not in ("BUY","SELL") or not math.isfinite(risk) or risk<=0 or not quotes:
-        raise ValueError("invalid partial path")
+    from ..contracts import finite, pair
+    if (not pair(symbol) or side not in ("BUY","SELL") or not finite(risk) or risk<=0
+            or not quotes or arm not in EXIT_ARMS or not finite(deadline)):
+        raise ValueError("invalid exit path")
+    if arm == "ADAPTIVE" and regime not in ("trend", "range", "mixed"):
+        return {"status":"missing", "reason":"unknown_regime", "execution":False}
+    if arm == "THESIS" and not finite(thesis_at) and not (recorded_thesis_absent and thesis_at is None):
+        return {"status":"missing", "reason":"thesis_evidence_required", "execution":False}
     sg=1 if side=="BUY" else -1
     from ..mesh.economics import valid
     if not all(valid(q) for q in quotes):raise ValueError("invalid quote")
@@ -104,7 +119,10 @@ def partial_path(symbol,side,risk,deadline,quotes,*,carry_by_at=None):
     if (a["ask"]-a["bid"])/pip>2.5:return {"status":"missing","reason":"entry_spread","execution":False}
     mid=(a["bid"]+a["ask"])/2
     initial=-(a["ask"]-a["bid"])/mid*10000-1
-    p={"risk":risk,"arm":"PARTIAL","deadline":deadline,"entry_at":a["at"],"part_at":None}
+    if arm == "THESIS" and thesis_at is not None and thesis_at <= a["at"]:
+        return {"status":"missing", "reason":"invalid_thesis_time", "execution":False}
+    p={"risk":risk,"arm":arm,"deadline":deadline,"entry_at":a["at"],"part_at":None,
+       "regime":regime,"thesis_at":thesis_at}
     peak=prev=initial;declines=0;last=a["at"];part=None
     carries=carry_by_at or {}
     for q in quotes[1:]:
@@ -118,6 +136,8 @@ def partial_path(symbol,side,risk,deadline,quotes,*,carry_by_at=None):
         reason=partial_exit_reason(p,t,net,peak,declines)
         if reason:
             carry=carries.get(t)
+            if not finite(carry):
+                carry = None
             if part:
                 price=(price+part["price_bp"])/2;spread=(spread+part["spread_bp"])/2
                 other=part["carry_bp"]
@@ -125,8 +145,9 @@ def partial_path(symbol,side,risk,deadline,quotes,*,carry_by_at=None):
             return {"status":"closed","reason":reason,"exit_at":t,"partial":part,"price_bp":price,"spread_bp":spread,
                     "friction_bp":1,"net_price_bp":price-spread-1,"stress2_bp":price-2*(spread+1),
                     "stress3_bp":price-3*(spread+1),"nominal_carry_bp":carry,"execution":False}
-        if part is None and net>=risk:
+        if arm == "PARTIAL" and part is None and net>=risk:
             p["part_at"]=t
-            part={"at":t,"price_bp":price,"spread_bp":spread,"carry_bp":carries.get(t)}
+            part={"at":t,"price_bp":price,"spread_bp":spread,
+                  "carry_bp":carries.get(t) if finite(carries.get(t)) else None}
             peak=net
     return {"status":"pending","partial":part,"execution":False}

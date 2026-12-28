@@ -22,6 +22,25 @@ function renderGraph(history,ids,field){
 }
 function setupSettings(){const el=$("modelsettings");el.replaceChildren();for(const [layer,s] of Object.entries(state.settings)){const m=document.createElement("label"),model=document.createElement("input");m.textContent=layer+" モデル";model.name=layer+"_model";model.value=s.model;m.append(model);const t=document.createElement("label"),interval=document.createElement("input");t.textContent=layer+" 周期（秒）";interval.name=layer+"_interval";interval.type="number";interval.min="60";interval.value=s.interval_seconds;t.append(interval);el.append(m,t)}}
 function renderSelection(j){
+ const result = state.selection_evaluation?.decisions?.[0];
+ const current = result && result.decision_id === j.latest_l2?.id;
+ const rows = [];
+ if (current) {
+   for (const option of j.latest_l2_review?.payload.options || []) {
+     const id = option.option_id;
+     const path = result.results[id];
+     if (!path) continue;
+     const group = result.comparisons.find(group => group.ids.includes(id));
+     rows.push([option.candidate_id, option.side, id === result.selected ? "採用" : "非採用",
+       path.status, number(path.ev), number(path.with_carry_bp),
+       number(group?.delta_vs_option_bp?.[id]), number(group?.avoided_bp), number(group?.missed_bp)]);
+   }
+ }
+ $("evaluation-state").textContent = current
+   ? "価格損益は費用控除後。回避額と機会損失は明示見送り時の比較組平均。未確定・比較対象外は —。"
+   : "照合できる確定AI判断はありません。";
+ table($("evaluation-options"), ["候補", "方向", "判断", "経路", "価格純損益", "名目キャリー込",
+   "判断との差（判断 − 候補）", "損失回避", "機会損失"], rows);
  const d=j.latest_l2?.payload,r=j.latest_l2_review?.payload;
  const comparisons=new Map((d?.comparisons||[]).map(x=>[x.option_id,x.reason]));
  const when=j.latest_l2?new Date(j.latest_l2.at*1000).toLocaleString("ja-JP"):"";
