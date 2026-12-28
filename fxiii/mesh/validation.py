@@ -5,7 +5,7 @@ from . import core as m
 
 DAY=m.DAY
 
-MAX_CANDIDATES=96
+MAX_CANDIDATES=144
 
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS mv_candidates(account INTEGER,server TEXT,id TEXT,config TEXT,registered REAL,cohort TEXT,stage INTEGER,parent TEXT,state TEXT,PRIMARY KEY(account,server,id));

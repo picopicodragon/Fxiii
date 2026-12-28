@@ -139,7 +139,17 @@ def evaluate(db,frames,quotes,now):
             closed=r["origin"]
             v=activities[frame][s]
             ca=peer_activity(activities[frame],s)
-            metrics=volume.metrics(bars,tf,r["offset_seconds"],now)
+            metrics=volume.metrics(bars,tf,r["offset_seconds"],now) if bars[-1]["v"] else None
+            if metrics and tf<1440:
+                # Intraday windows of 160 bars cannot cover even five M5 sessions.
+                t=bars[-1]["t"]
+                slots=[row[0] for row in db.execute("""SELECT v FROM bars
+                    WHERE symbol=? AND frame=? AND offset=? AND t IN (""" +
+                    ",".join("?" for _ in range(30)) + """) AND seen<=? AND conflict=0 AND v>0
+                    ORDER BY t DESC LIMIT 20""",
+                    (s,frame,r["offset_seconds"],*(t-86400*i for i in range(1,31)),now))]
+                metrics.update(session_count=len(slots),
+                    vol_session_ratio=bars[-1]["v"]/median(slots) if len(slots)>=5 else None)
             x=relative_features(panels,frame,s)
             info=dict(activity=v,currency_activity=ca,metrics=metrics,relative=x,origin=closed)
             result[s][frame]=info
@@ -197,7 +207,7 @@ def refresh(path,quotes,snapshot):
                     series[f]=r
             if "M15" in series:
                 bars=volume.aggregate30(series["M15"]["bars"],offset)
-                half=history(db,s,"M30",offset,bars,now)
+                half=history(db,s,"M30",offset,bars,now) if bars else None
                 if half:
                     series["M30"]=half
             frames[s]=series

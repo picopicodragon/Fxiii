@@ -175,6 +175,8 @@ class Runtime:
                 if strength:
                     evidence["currency_h1"] = currency.hourly_peers(quotes)
                 info=activity.get(s,{}).get("M15",{})
+                if d["ticks"] and info.get("metrics") and info["origin"]==frames.get("M15",{}).get("origin"):
+                    vf["15"]=info["metrics"]
                 if d["ticks"] and info.get("relative"):
                     evidence["relative_features"]={"M15":dict(info["relative"],origin_utc=info["origin"],
                         activity=info["activity"],currency_activity=info["currency_activity"])}

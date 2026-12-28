@@ -30,9 +30,13 @@ class VolumeTests(unittest.TestCase):
             runtime=Runtime(root)
             row=runtime.cycle(bridge,2.5,clock=lambda:NOW)
             self.assertFalse(row["execution"])
+            self.assertEqual(row["registered_anchor_count"],74)
+            self.assertNotIn("candidate_evidence_unavailable",str(row))
             self.assertEqual(set(row["tick_volume"]["eligible"]),active)
             self.assertEqual(row["tick_volume"]["activity"]["EURUSD"],3)
             with runtime.ledger.db() as db:
+                count=db.execute("SELECT count(*) FROM mv_candidates WHERE cohort='forward' AND config LIKE '%source/derived/relative_volume/%'").fetchone()[0]
+                self.assertEqual(count,32)
                 raw=db.execute("SELECT input FROM derived_evaluations WHERE symbol='EURUSD'").fetchone()[0]
                 self.assertTrue(db.execute("SELECT 1 FROM mesh_events WHERE symbol='EURUSD'").fetchone())
             evidence=runtime.ledger.derived_input(raw)
