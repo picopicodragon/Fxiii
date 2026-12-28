@@ -94,8 +94,12 @@ def observe(runtime, provider, bridge, spread):
             if provider.ready(time.time()):
                 options = dict(provider1=provider, provider2=provider.selection, settings1=provider.settings,
                                settings2=provider.selection.settings, exploratory=True)
+            else:
+                options["idle_reason"] = ("emergency_stop" if runtime.journal.emergency() else
+                                          "provider_paused" if provider.failure else "interval_wait")
         except (ValueError, OSError, TypeError, AttributeError):
             provider.failure = "configuration_unavailable"
+            options["idle_reason"] = "provider_paused"
     if getattr(provider,"cloud_enabled",False):
         options["cloud_provider"] = provider
     return runtime.cycle(bridge, spread, **options)

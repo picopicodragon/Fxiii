@@ -24,6 +24,50 @@ class Choice:
         return result,Usage("L2","contextual_selection",settings.model,1,1,0,"ok")
 
 class SelectionTests(unittest.TestCase):
+    def test_no_trade_replay(self):
+        from fxiii import abstention
+        from fxiii.runtime import Runtime
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as d:
+            ledger,j,obs,out=self.setup(d)
+            rt=Runtime(d)
+            for exploratory in (True,False):
+                selection.run(obs,out,ledger,Choice("hold"),ModelSettings("fake",60,True),
+                              j,lambda:NOW,exploratory=exploratory)
+            j.record_selection(dict(symbol=obs.symbol,observation_id="other",options=[]),NOW,
+                dict(status="no_trade",symbol=obs.symbol,observation_id="other",reason="interval_wait"),NOW)
+            j.decision("L2",dict(status="no_trade",reason="market_observation_unavailable"),NOW)
+            with closing(sqlite3.connect(rt.market_path)) as db,db:
+                for dt,age,bid in [(0,0,5),(1,2,7),(3,0,100),(903,0,200),(904,0,101)]:
+                    db.execute("INSERT INTO observed_quotes VALUES(?,?,?,?,?,?)",
+                               (obs.symbol,NOW+dt,NOW+dt-age,bid,bid+.01,"{}"))
+            first=abstention.refresh(rt,NOW+903)
+            self.assertEqual(sum(g["total"] for g in first["groups"]),4)
+            self.assertTrue(all(r["pending"] for r in first["paths"]))
+            self.assertEqual(len(first["candidates"]),2)
+            with ledger.db() as db:
+                row=db.execute("SELECT * FROM mesh_events").fetchone()
+            h=row["horizon"]
+            quotes=[dict(at=NOW+i,bid=150,ask=150.001) for i in range(1,h+2,30)]
+            ledger.settle(obs.symbol,row["side"],NOW,h,quotes,[],NOW+h+120)
+            end=NOW+max(h,14400)+240
+            result=abstention.refresh(rt,end)
+            self.assertEqual(result,abstention.refresh(rt,end))
+            self.assertEqual({r["reason"] for r in result["candidates"]},
+                             {"model_abstained","no_contextually_qualified_candidate"})
+            for r in result["candidates"]:
+                self.assertGreater(r["avoided"],0)
+                self.assertEqual(r["missed"],0)
+            for r in result["paths"]:
+                if r["horizon"]==900:
+                    self.assertAlmostEqual(r["buy"],.99*20000/200.01)
+                    self.assertLess(r["sell"],0)
+                    self.assertLess(r["buy_stress"],r["buy"])
+                else:
+                    self.assertEqual(r["missing"],1)
+                    self.assertIsNone(r["buy"])
+
     def test_independent_model_receives_same_observation(self):
         with tempfile.TemporaryDirectory() as d:
             ledger, journal, obs, outlook = self.setup(d)
