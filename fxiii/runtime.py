@@ -112,7 +112,7 @@ class Runtime:
             self.ledger.settle(r["symbol"],r["side"],r["at"],r["horizon"],qs,ctx,now,long=long)
             count+=1
         return count
-    def cycle(self,bridge,spread_cap,*,clock=time.time,provider1=None,provider2=None,settings1=None,settings2=None,exploratory=False):
+    def cycle(self,bridge,spread_cap,*,clock=time.time,provider1=None,provider2=None,settings1=None,settings2=None,exploratory=False,cloud_provider=None):
         require(finite(spread_cap) and 0<spread_cap<=10,"invalid_research_spread")
         started=clock();registered=self.seed(started)
         feed=collect(bridge,clock=clock)
@@ -121,7 +121,7 @@ class Runtime:
         # First collect every current quote, then only sample matured outcomes.
         if feed["expected_session"]=="open":
             for d in feed["observations"].values():quote_count+=self.ingest_quote(d)
-            timesfm.schedule(provider1, peers)
+            timesfm.schedule(cloud_provider, peers)
         settled=self.settle(clock())
         self.ledger.tick(clock())
         claimed = {}

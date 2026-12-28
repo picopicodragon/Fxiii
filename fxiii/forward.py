@@ -96,6 +96,8 @@ def observe(runtime, provider, bridge, spread):
                                settings2=provider.selection.settings, exploratory=True)
         except (ValueError, OSError, TypeError, AttributeError):
             provider.failure = "configuration_unavailable"
+    if getattr(provider,"cloud_enabled",False):
+        options["cloud_provider"] = provider
     return runtime.cycle(bridge, spread, **options)
 
 

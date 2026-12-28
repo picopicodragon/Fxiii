@@ -17,6 +17,7 @@ from .journal import canonical
 MODEL = "TimesFM 2.5"
 DESTINATION = "https://bigquery.googleapis.com"
 INTERVAL = 43200
+MAX_AGE = 1800
 POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="timesfm")
 SQL = """SELECT series, UNIX_SECONDS(forecast_timestamp) AS step_time,
 forecast_value, ai_forecast_status FROM AI.FORECAST(
@@ -51,7 +52,7 @@ def query(provider, project, prices):
         conn.request("POST", "/bigquery/v2/projects/"+project+"/queries", canonical(body).encode(),
                      {"Authorization":"Bearer "+token, "Content-Type":"application/json"})
         res = conn.getresponse()
-        require(res.status==200, "query_failed")
+        require(res.status==200, "cloud_http_"+str(res.status))
         result = json.loads(res.read(131072))
     require(result["jobComplete"] is True and not result.get("errors") and not result.get("pageToken"),
             "incomplete_query")
@@ -79,7 +80,7 @@ def run(provider, series, transport=query):
     require(1<=len(series)<=4, "invalid_cloud_config")
     prices = []
     for symbol,origin,seq in series:
-        require(pair(symbol) and 0<=time.time()-origin<900 and len(seq)==128
+        require(pair(symbol) and 0<=time.time()-origin<MAX_AGE and len(seq)==128
                 and all(finite(v) and v>0 for v in seq), "invalid_history")
         prices.extend(seq)
     # Fixed job reservation, no fabricated token consumption or bill settlement.
@@ -97,6 +98,13 @@ def run(provider, series, transport=query):
             db.executemany("INSERT INTO forecasts VALUES(?,?,?,?,?,?,NULL,?)",
                            [(*row,ident) for row in values])
         status = "cloud_received"
+    except (subprocess.SubprocessError, FileNotFoundError):
+        status = "cloud_auth_unavailable"
+    except ValueError as exc:
+        if re.fullmatch("cloud_http_[0-9]{3}",str(exc)):
+            status = str(exc)
+        elif str(exc) in ("partial_forecast","bad_prediction","expired_forecast","incomplete_query"):
+            status = "cloud_"+str(exc)
     finally:
         provider.ledger.finish(ident,policy,None,None,status)
 
@@ -120,7 +128,7 @@ def schedule(provider, peers):
                 continue
             bars = h["bars"]
             actuals.extend((b["c"],symbol,b["t"]+3600-h["offset_seconds"]) for b in bars)
-            if len(bars)>=128 and 0<=now-h["origin"]<900:
+            if len(bars)>=128 and 0<=now-h["origin"]<MAX_AGE:
                 series.append((symbol,h["origin"],[b["c"] for b in bars[-128:]]))
         path = provider.root/"timesfm.sqlite3"
         if path.is_file():

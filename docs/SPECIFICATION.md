@@ -5,7 +5,7 @@
 - 旧 ai_multiprovider の環境変数と互換の Groq / Gemini / Cloudflare / OpenRouter。既定無効。Fxiiiのローカル panel.local.json に scope=anonymous-returns-and-option-statistics-v1、free_only_verified=true、approved_models（小文字サービス名から承認モデルへの対応）が必要。無料枠の継続と学習利用条件は利用者確認。旧停止・合成限定は維持。OpenRouterはさらに承認経路 openrouter_route 固定、:free、代替経路禁止。キーを複製しない。
 - 主回答を検証後、追加各社に並列照会する。L1は足別20本変化率、L2はL1方向と匿名の候補番号、方向、秒数、局面統計のみ。主回答本文や戦略定義は渡さない。縮約入力なので主モデルとの一致率を性能差と解釈しない。失敗・期限切れは票に含めず、主判定を上書きしない。24時間上限を各層に等分し、失敗後1時間休止。panel.sqlite3 とローカル稼働状態に集計。
 - Google Cloud TimesFM 2.5 は旧 nextgen_models の BigQuery AI.FORECAST（US）を使用。OpenAIと月次JST台帳を共用し、BigQuery独立枠なし。各ジョブ2.5円を事前予約し、請求未確定・失敗時も枠を戻さない。内部概算は請求の保証ではない。外部の利用分は自動取得しない。
-- 送信承認後に限り forward.local.json の google_cloud_timesfm=true と timesfm.local.json の approved=true、destination=https://bigquery.googleapis.com、location=US、model=TimesFM 2.5、scope=anonymous-H1-128、project が環境変数と一致する場合に有効。ADC認証。最短12時間間隔、確定から15分未満の検証済みH1履歴128本の終値のみを系列番号で一括送信。予測1〜4時間と確定終値を timesfm.sqlite3 に分離し、不変予測との平均絶対誤差を比較。欠測補間と自動昇格は禁止。
+- 送信承認後に限り forward.local.json の google_cloud_timesfm=true と timesfm.local.json の approved=true、destination=https://bigquery.googleapis.com、location=US、model=TimesFM 2.5、scope=anonymous-H1-128、project が環境変数と一致する場合に有効。ADC認証。最短12時間間隔、確定から30分未満の検証済みH1履歴128本の終値のみを系列番号で一括送信。予測1〜4時間と確定終値を timesfm.sqlite3 に分離し、不変予測との平均絶対誤差を比較。欠測補間と自動昇格は禁止。
 
 ## 1. 目的・境界
 Windows 11、楽天MT4。大局観→戦略選択→メッシュ研究を分離し、最重要工程は第2層（第1層の相場判断から現在に適する第3層戦略をAIで比較選択すること）とする。旧 Fx_II は参照専用。稼働中のEA・MT4・口座・旧DBの設定、停止、再起動、上書きは禁止。旧EAのソースから 260112 を識別したが実際の稼働EA・使用値は未確認。Fxiii のEA配置は別 Experts/Fxiii、ファイルは Fxiii 専用名前空間を予定。Magic は 260112 および他EAの使用値を避け、Windows調査後に確定。初版にEA・発注送信コードは存在しない。実口座は少額でも人間の明示承認が必要。バックテスト→デモ検証→承認の順を保持する。
