@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from contextlib import closing
 from pathlib import Path
 
@@ -10,6 +11,18 @@ from fxiii.runtime import Runtime
 
 
 class VolumeTests(unittest.TestCase):
+    def test_selection_timeout_does_not_resubmit(self):
+        from fxiii.ai_openai import https_response
+        for operation,seconds in (("outlook",25),("contextual_selection",55),("independent_selection",25)):
+            with patch("fxiii.ai_openai.http.client.HTTPSConnection") as connect:
+                client=connect.return_value
+                client.getresponse.side_effect=TimeoutError
+                with self.assertRaises(TimeoutError):
+                    https_response({"text":{"format":{"name":operation}}},"synthetic")
+                connect.assert_called_once_with("api.openai.com",timeout=seconds)
+                client.request.assert_called_once()
+                client.close.assert_called_once()
+
     def test_expanded_cycle_and_replay(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)

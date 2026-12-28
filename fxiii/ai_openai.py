@@ -16,7 +16,10 @@ SELECTION=object_schema({"observation_id":S,"strategy_id":{"type":["string","nul
 
 def https_response(body,api_key):
     # Fixed host, no redirects or retries, secrets only in the Authorization header.
-    conn=http.client.HTTPSConnection("api.openai.com",timeout=25)
+    # Comparing every eligible strategy may take longer than the outlook.
+    # Selection still revalidates both inputs at receipt, even after a timeout-free call.
+    name=body.get("text",{}).get("format",{}).get("name")
+    conn=http.client.HTTPSConnection("api.openai.com",timeout=55 if name=="contextual_selection" else 25)
     try:
         conn.request("POST","/v1/responses",body=canonical(body).encode("utf-8"),
             headers={"Authorization":"Bearer "+api_key,"Content-Type":"application/json"})
