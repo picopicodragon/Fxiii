@@ -5,6 +5,7 @@ import math
 from collections import defaultdict, Counter
 from .contracts import require, finite, Usage
 from .journal import canonical
+from . import panel
 from .mesh import core, validation as mv
 
 POLICY_VERSION="contextual-selection-v2"
@@ -274,6 +275,8 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False):
                 # The entire basis is stale if the AI response finishes too late.
                 finished=clock();obs.validate(finished);outlook.validate(obs,finished)
                 selected=validate_choice(raw,obs,outlook,permitted)
+                if isinstance(selector, AISelector):
+                    panel.submit(selector.provider,"L2",obs,payload,raw["option_id"] or "PASS")
                 challenger = getattr(selector, "challenger", None)
                 if challenger:
                     review["independent"] = independent_review(

@@ -47,11 +47,15 @@ class Ledger:
         require(finite(limit) and limit > 0, "invalid_local_budget")
         return limit
 
-    def reserve(self,layer,operation,model,interval,policy,now,input_bound):
+    def reserve(self,layer,operation,model,interval,policy,now,input_bound,*,fixed_job_jpy=None):
         policy.validate()
         require(layer in ("L1","L2","L3") and bool(operation) and bool(model) and finite(now) and now>0 and type(interval) is int and interval>=60 and type(input_bound) is int and 0<input_bound<=policy.max_input_tokens,"call_gate_invalid")
         date=datetime.fromtimestamp(now,JST);month=date.strftime("%Y-%m");day=date.strftime("%Y-%m-%d")
         cost=policy.estimate(policy.max_input_tokens,policy.max_output_tokens)
+        if operation=="bigquery_forecast" or fixed_job_jpy is not None:
+            require((layer,operation,model)==("L1","bigquery_forecast","TimesFM 2.5")
+                    and fixed_job_jpy==2.5 and interval>=43200, "invalid_fixed_job")
+            cost=fixed_job_jpy
         with closing(self.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
             totals=db.execute("SELECT COALESCE(SUM(COALESCE(actual_jpy,reserved_jpy)),0),COALESCE(MAX(cap_violation),0) FROM ai_calls WHERE month=?",(month,)).fetchone()
@@ -76,8 +80,9 @@ class Ledger:
         violation=known and (input_tokens>policy.max_input_tokens or output_tokens>policy.max_output_tokens)
         with closing(self.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
-            row=db.execute("SELECT reserved_jpy,status FROM ai_calls WHERE id=?",(ident,)).fetchone()
+            row=db.execute("SELECT reserved_jpy,status,operation FROM ai_calls WHERE id=?",(ident,)).fetchone()
             require(row is not None and row["status"]=="reserved","invalid_reservation")
+            require(row["operation"]!="bigquery_forecast" or not known, "invalid_cloud_settlement")
             db.execute("UPDATE ai_calls SET actual_jpy=?,input_tokens=?,output_tokens=?,status=?,cap_violation=? WHERE id=?",
                        (actual,input_tokens if known else None,output_tokens if known else None,status,int(violation),ident))
         return actual,violation

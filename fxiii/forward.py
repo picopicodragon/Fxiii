@@ -8,6 +8,7 @@ import time
 
 from .ai_budget import Budget, Ledger
 from .ai_openai import Provider
+from . import panel, timesfm
 from .contracts import ModelSettings, require
 from .journal import canonical
 from .market_feed import default_root
@@ -42,6 +43,7 @@ class ResearchProvider(Provider):
             layers = config["layers"]
             if role == "L1":
                 require(set(layers) in ({"L1","L2"}, {"L1","L2","comparison"}), "invalid_layers")
+                self.cloud_enabled = config.get("google_cloud_timesfm") is True
                 require(sum(c["budget"]["operation_monthly_jpy"] for c in layers.values()) <= limit,
                         "allocation_over_budget")
                 self.selection = ResearchProvider(root, runtime, role="L2", config=config)
@@ -79,7 +81,7 @@ class ResearchProvider(Provider):
             return False
         consent(self.root)
         with closing(self.ledger.connect()) as db:
-            last = db.execute("SELECT MAX(at) FROM ai_calls WHERE layer='L1'").fetchone()[0]
+            last = db.execute("SELECT MAX(at) FROM ai_calls WHERE layer='L1' AND operation='outlook'").fetchone()[0]
         if not self.legacy:
             self.prefer_signals_until = (last or 0) + self.settings.interval_seconds + 300
         return last is None or now - last >= self.settings.interval_seconds
@@ -121,6 +123,11 @@ def main():
                 row = {"error": type(exc).__name__, "execution": False}
             roles = {}
             if provider:
+                try:
+                    row["panel"] = panel.report(root)
+                    row["timesfm"] = timesfm.report(provider)
+                except Exception:
+                    row["comparison_status"] = "unavailable"
                 for client in (provider, provider.selection, provider.selection.challenger):
                     if client:
                         roles[client.role] = dict(model=client.settings.model, failure=client.failure,
