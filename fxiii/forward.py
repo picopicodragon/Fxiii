@@ -26,22 +26,43 @@ def consent(root):
 
 
 class ResearchProvider(Provider):
-    def __init__(self, root, runtime):
+    def __init__(self, root, runtime, *, role="L1", config=None):
         self.root = root
         self.journal = runtime.journal
         ledger = Ledger(root / "ai-budget.sqlite3")
-        config = json.loads((root / "forward.local.json").read_text(encoding="utf-8-sig"))
+        if config is None:
+            config = json.loads((root / "forward.local.json").read_text(encoding="utf-8-sig"))
         limit = ledger.monthly_limit()
         require(limit is not None and os.environ.get("OPENAI_API_KEY"), "missing_budget_or_key")
+        self.role = role
+        self.selection = self if role == "L1" else None
+        self.challenger = None
+        self.legacy = "layers" not in config
+        if not self.legacy:
+            layers = config["layers"]
+            if role == "L1":
+                require(set(layers) in ({"L1","L2"}, {"L1","L2","comparison"}), "invalid_layers")
+                require(sum(c["budget"]["operation_monthly_jpy"] for c in layers.values()) <= limit,
+                        "allocation_over_budget")
+                self.selection = ResearchProvider(root, runtime, role="L2", config=config)
+                if "comparison" in layers:
+                    self.selection.challenger = ResearchProvider(root, runtime, role="comparison", config=config)
+            config = layers[role]
+        self.effort = config.get("effort")
+        require(self.effort in (None, "none", "low", "medium"), "invalid_effort")
         policy = Budget(monthly_jpy=limit, **config["budget"])
         policy.validate()
         require(min(policy.input_jpy_per_million, policy.output_jpy_per_million) > 0, "missing_rates")
         self.settings = ModelSettings(config["model"], config["interval_seconds"], True)
         self.failure = None
+        self.prefer_signals_until = 0
         super().__init__(ledger, policy, time.time, network_enabled=True)
 
     def call(self, layer, operation, settings, payload, schema):
-        require((layer, operation) in {("L1", "outlook"), ("L2", "contextual_selection")}
+        scopes = {"L1": ("L1", "outlook"), "L2": ("L2", "contextual_selection"),
+                  "comparison": ("L2", "independent_selection")}
+        allowed = (scopes["L1"], scopes["L2"]) if self.legacy else (scopes[self.role],)
+        require((layer, operation) in allowed
                 and settings == self.settings and self.failure is None, "invalid_research_scope")
         consent(self.root)
         require(not self.journal.emergency() and self.ledger.monthly_limit() is not None, "paused")
@@ -49,7 +70,7 @@ class ResearchProvider(Provider):
             return super().call(layer, operation, settings, payload, schema)
         except Exception as exc:
             code = str(exc)
-            if code not in ("interval_gate", "monthly_budget_gate", "daily_call_gate", "call_gate_invalid"):
+            if code not in ("interval_gate", "monthly_budget_gate", "daily_call_gate", "call_gate_invalid", "operation_budget_gate"):
                 self.failure = code if code.startswith("provider_http_") and code[14:].isdigit() else type(exc).__name__
             raise
 
@@ -59,6 +80,8 @@ class ResearchProvider(Provider):
         consent(self.root)
         with closing(self.ledger.connect()) as db:
             last = db.execute("SELECT MAX(at) FROM ai_calls WHERE layer='L1'").fetchone()[0]
+        if not self.legacy:
+            self.prefer_signals_until = (last or 0) + self.settings.interval_seconds + 300
         return last is None or now - last >= self.settings.interval_seconds
 
 
@@ -67,8 +90,8 @@ def observe(runtime, provider, bridge, spread):
     if provider:
         try:
             if provider.ready(time.time()):
-                options = dict(provider1=provider, provider2=provider, settings1=provider.settings,
-                               settings2=provider.settings, exploratory=True)
+                options = dict(provider1=provider, provider2=provider.selection, settings1=provider.settings,
+                               settings2=provider.selection.settings, exploratory=True)
         except (ValueError, OSError, TypeError, AttributeError):
             provider.failure = "configuration_unavailable"
     return runtime.cycle(bridge, spread, **options)
@@ -96,8 +119,15 @@ def main():
             except Exception as exc:
                 failures += 1
                 row = {"error": type(exc).__name__, "execution": False}
-            row.update(pid=os.getpid(), at=time.time(), cycles=cycles, failures=failures,
-                       ai_failure=provider.failure if provider else None,
+            roles = {}
+            if provider:
+                for client in (provider, provider.selection, provider.selection.challenger):
+                    if client:
+                        roles[client.role] = dict(model=client.settings.model, failure=client.failure,
+                                                  monthly_jpy=client.policy.operation_monthly_jpy,
+                                                  daily_jpy=client.policy.operation_daily_jpy)
+            row.update(pid=os.getpid(), at=time.time(), cycles=cycles, failures=failures, roles=roles,
+                       ai_failure=next((r["failure"] for r in roles.values() if r["failure"]), None),
                        model=provider.settings.model if provider else None, dispatch=False)
             temp = root / "forward.tmp"
             temp.write_text(canonical(row), encoding="utf-8")

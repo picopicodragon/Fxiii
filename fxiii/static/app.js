@@ -24,6 +24,11 @@ function setupSettings(){const el=$("modelsettings");el.replaceChildren();for(co
 function renderSelection(j){
  const forward = state.forward;
  const fresh = forward && Date.now()/1000 - forward.at < 90;
+ const roleNames = {L1:"第1層", L2:"第2層", comparison:"独立比較"};
+ const roles = Object.entries(forward?.roles || {}).map(([role, config]) =>
+   [roleNames[role], config.model, number(config.monthly_jpy), number(config.daily_jpy),
+    config.failure || (fresh ? "稼働" : "更新待ち")]);
+ table($("ai-roles"), ["処理","モデル","月額枠（円）","日額枠（円）","状態"], roles);
  $("forward").textContent = fresh
    ? [forward.failures ? "観測異常" : "非発注観測中", forward.cycles+" 周期",
       "直近の新規気配 "+number(forward.quotes_recorded), forward.model || "AI無効",
@@ -31,6 +36,9 @@ function renderSelection(j){
    : "連続観測の更新なし";
  const result = state.selection_evaluation?.decisions?.[0];
  const current = result && result.decision_id === j.latest_l2?.id;
+ $("independent").textContent = current && result.independent
+   ? result.model+" と "+result.independent.model+" の判断は"+(result.independent.agreed ? "一致" : "不一致")
+   : "";
  const rows = [];
  if (current) {
    for (const option of j.latest_l2_review?.payload.options || []) {

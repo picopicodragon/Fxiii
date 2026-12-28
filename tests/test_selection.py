@@ -24,6 +24,24 @@ class Choice:
         return result,Usage("L2","contextual_selection",settings.model,1,1,0,"ok")
 
 class SelectionTests(unittest.TestCase):
+    def test_independent_model_receives_same_observation(self):
+        with tempfile.TemporaryDirectory() as d:
+            ledger, journal, obs, outlook = self.setup(d)
+            class Challenger:
+                settings = ModelSettings("alternate", 60, True)
+                def call(self, layer, operation, settings, payload, schema):
+                    self.payload = payload
+                    raw, _ = Choice("hold").select_contextual(payload, settings)
+                    return raw, Usage(layer, operation, settings.model, 10, 10, 0, "ok")
+            model = Choice()
+            model.challenger = Challenger()
+            result = selection.run(obs, outlook, ledger, model, ModelSettings("primary",60,True),
+                                   journal, lambda: NOW, exploratory=True)
+            review = journal.view()["latest_l2_review"]["payload"]
+            self.assertEqual(review["payload_sha256"], selection.digest(model.challenger.payload))
+            self.assertEqual(result["status"], "hypothetical_selection")
+            self.assertFalse(evaluation.report(journal, ledger, NOW)["decisions"][0]["independent"]["agreed"])
+
     def setup(self,d):
         ledger=ResearchLedger(Path(d)/"mesh.sqlite3");journal=Journal(Path(d)/"journal.sqlite3")
         # Only this temporary synthetic fixture permits a mock choice.

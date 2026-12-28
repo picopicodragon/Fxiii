@@ -180,7 +180,9 @@ RESPONSE_SCHEMA={"type":"object","additionalProperties":False,
     "required":["observation_id","option_id","reason","evidence_ids","comparisons"]}
 
 class AISelector:
-    def __init__(self,provider):self.provider=provider
+    def __init__(self,provider):
+        self.provider=provider
+        self.challenger=getattr(provider, "challenger", None)
     def select_contextual(self,payload,settings):
         return self.provider.call("L2","contextual_selection",settings,payload,RESPONSE_SCHEMA)
 
@@ -188,7 +190,9 @@ INSTRUCTIONS="""第1層の相場判断を基に、現在の局面に適する戦
 単純に過去成績最大の候補を選ばない。売買原理、方向、時間軸、通貨、局面固有の成績、
 取引コストと3倍ストレス、サンプル数と独立性代理、欠測、ドローダウン、比較対照を考慮。
 第1層がrangeかつNEUTRALでもレンジ向け戦略が適する可能性を考慮できるが、根拠不十分ならnull。
-候補ごとの理由、採用または見送りの理由を返す。候補IDの生成/変更、架空の証拠生成は禁止。
+全候補をoption_idで一度ずつ比較し、各理由、採用または見送りの理由、撤回条件と不確実性を日本語で簡潔に示す。
+evidence_idsにはoutlook.evidence_idsから最低1件、採用時は採用候補のsignal_evidence_idとvalidation_evidence_idも正確に引用する。
+候補IDの生成/変更、架空の証拠生成は禁止。
 全て仮想研究であり、注文・ユーザー承認・リスク解除を行わない。"""
 
 def validate_choice(raw,obs,outlook,options):
@@ -209,6 +213,25 @@ def validate_choice(raw,obs,outlook,options):
         o=pool[ident]
         require({o.signal_evidence_id,o.validation_evidence_id}<=set(ids),"chosen_evidence_not_cited")
     return pool.get(ident)
+
+def independent_review(client, payload, obs, outlook, options, journal, clock):
+    result = {"model": client.settings.model, "status": "unavailable"}
+    try:
+        now = clock()
+        obs.validate(now)
+        outlook.validate(obs, now)
+        require(not journal.emergency(), "emergency_stop")
+        raw, usage = client.call("L2", "independent_selection", client.settings, payload, RESPONSE_SCHEMA)
+        journal.use(usage, clock())
+        finished = clock()
+        obs.validate(finished)
+        outlook.validate(obs, finished)
+        validate_choice(raw, obs, outlook, options)
+        result.update(status="valid", response=raw, decided_at=finished)
+    except Exception as exc:
+        result["reason"] = type(exc).__name__
+    return result
+
 
 def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False):
     """Run after L1 has independently validated its response. Actual model can
@@ -251,6 +274,13 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False):
                 # The entire basis is stale if the AI response finishes too late.
                 finished=clock();obs.validate(finished);outlook.validate(obs,finished)
                 selected=validate_choice(raw,obs,outlook,permitted)
+                challenger = getattr(selector, "challenger", None)
+                if challenger:
+                    review["independent"] = independent_review(
+                        challenger, payload, obs, outlook, permitted, journal, clock)
+                    finished = clock()
+                    obs.validate(finished)
+                    outlook.validate(obs, finished)
                 result.update(reason=raw["reason"],evidence_ids=raw["evidence_ids"],comparisons=raw["comparisons"],decided_at=finished)
                 if selected:
                     result.update(status="hypothetical_selection",strategy_id=selected.candidate_id,option_id=selected.option_id,
