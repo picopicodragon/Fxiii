@@ -98,6 +98,7 @@ class CoreTests(unittest.TestCase):
             url="http://127.0.0.1:"+str(server.server_port)
             try:
                 data=json.load(urllib.request.urlopen(url+"/api/overview"))
+                self.assertEqual(data["selection_evaluation"]["decisions"], [])
                 self.assertFalse(data["dispatch"]);self.assertIsNone(data["account"]);self.assertEqual(len(data["catalog"]),10)
                 with self.assertRaises(urllib.error.HTTPError) as e:urllib.request.urlopen(urllib.request.Request(url+"/api/emergency-stop",data=b"{}",method="POST"))
                 self.assertEqual(e.exception.code,403)

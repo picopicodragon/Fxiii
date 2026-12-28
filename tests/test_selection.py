@@ -26,6 +26,9 @@ class Choice:
 class SelectionTests(unittest.TestCase):
     def setup(self,d):
         ledger=ResearchLedger(Path(d)/"mesh.sqlite3");journal=Journal(Path(d)/"journal.sqlite3")
+        # Only this temporary synthetic fixture permits a mock choice.
+        with journal.connect() as db:
+            db.execute("UPDATE control SET value='0' WHERE name='emergency'")
         cfg={**core.DEFAULT,"direction":"source/derived/"+placement(PULL,{})["research_key"]}
         ledger.register_derived(PULL,cfg,NOW-100)
         e={**sample(),"condition":"range"}
@@ -56,6 +59,23 @@ class SelectionTests(unittest.TestCase):
             times=iter([NOW,NOW+1,NOW+121,NOW+121])
             a=selection.run(obs,out,ledger,Choice(),ModelSettings("fake",60,True),j,lambda:next(times),exploratory=True)
             self.assertEqual(a["status"],"no_trade")
+    def test_emergency_during_model_call(self):
+        with tempfile.TemporaryDirectory() as d:
+            ledger, journal, obs, outlook = self.setup(d)
+            class InterruptingChoice(Choice):
+                def select_contextual(self, payload, settings):
+                    journal.latch()
+                    return super().select_contextual(payload, settings)
+
+            model = InterruptingChoice()
+            for _ in range(2):
+                result = selection.run(obs, outlook, ledger, model, ModelSettings("fake", 60, True),
+                                       journal, lambda: NOW, exploratory=True)
+                self.assertEqual(result["reason"], "emergency_stop")
+                self.assertIsNone(result["option_id"])
+                self.assertEqual(result, journal.view()["latest_l2"]["payload"])
+            self.assertEqual(model.calls, 1)
+            self.assertEqual(evaluation.report(journal, ledger, NOW)["decisions"], [])
     def test_specialist_requires_registered_scope_and_controls(self):
         local = dict(closed=20, nonoverlap_proxy=10, days=5, counts={"filled":20},
                      policy_stress2=2, policy_stress3=1, coverage=1, lcb=1,
