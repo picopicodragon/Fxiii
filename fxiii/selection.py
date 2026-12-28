@@ -125,14 +125,18 @@ def candidates_from_ledger(ledger,obs,now):
         cs=[dict(r) for r in db.execute("SELECT * FROM mv_candidates WHERE account=? AND server=? ORDER BY id",ledger.key)]
         dirty=db.execute("SELECT COUNT(*) FROM mv_dirty WHERE account=? AND server=? AND day<=?",(*ledger.key,int(now//core.DAY)-2)).fetchone()[0]
         active=[c for c in cs if c["cohort"]=="forward" and c["state"]!="parked" and c["registered"]<=obs.received]
-        if len(active)>MAX_OPTIONS:raise ValueError("candidate_capacity_violation")
+        if len(active)>mv.MAX_CANDIDATES:raise ValueError("candidate_capacity_violation")
         current=[]
         for r in db.execute("SELECT * FROM mesh_events WHERE account=? AND server=? AND symbol=? AND at>=? AND at<=? AND received_at<=? ORDER BY at,side,horizon",(*ledger.key,obs.symbol,obs.received,now,now)):
             current.append(decode_row(r,now))
         if not current:
             return [],[{"candidate_id":None,"reason":"no_current_mesh_signal"}],dirty
         start=(int(now//core.DAY)-MAX_LOOKBACK_DAYS-2)*core.DAY
-        history=[decode_row(r,now) for r in db.execute("SELECT * FROM mesh_events WHERE account=? AND server=? AND at>=? AND at<? AND received_at<=? ORDER BY at,symbol,side,horizon",(*ledger.key,start,obs.received,now))]
+        # Only whole days eligible for the preregistered holdout can affect the metrics.
+        first=min((int(c["registered"]//core.DAY)+8 for c in active),default=int(now//core.DAY))
+        start=max(start,first*core.DAY)
+        end=min(obs.received,(int(now//core.DAY)-1)*core.DAY)
+        history=[decode_row(r,now) for r in db.execute("SELECT * FROM mesh_events WHERE account=? AND server=? AND at>=? AND at<? AND received_at<=? ORDER BY at,symbol,side,horizon",(*ledger.key,start,end,now))]
         for c in cs:
             cid=c["id"];cfg=core.decode(c["config"]);direction=cfg["direction"]
             def reject(reason):exclusions.append({"candidate_id":cid,"source":direction,"reason":reason})
@@ -234,7 +238,7 @@ def independent_review(client, payload, obs, outlook, options, journal, clock):
     return result
 
 
-def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,strength=None,research_context=None):
+def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,strength=None,research_context=None,ticks=None):
     """Run after L1 has independently validated its response. Actual model can
     choose null even if candidates qualify. Never fall back to a mechanical pick.
     exploratory=True is an explicit paper-only experiment, not a qualified decision.
@@ -272,6 +276,9 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,s
                 if strength:
                     review["currency_strength"]=payload["currency_strength"]=strength
                     payload["instructions"]+=" 通貨強弱は対象ペアを除外した差excluding_target_bpを優先し、欠測を中立扱いしない。"
+                if ticks:
+                    review["tick_volume"]=payload["tick_volume"]=ticks
+                    payload["instructions"]+=" tick_volumeは配信元の価格更新回数。取引量や売買方向と混同せず、季節調整の有無と反証を確認する。"
                 review["payload_sha256"]=digest(payload)
                 try:
                     raw,usage=selector.select_contextual(payload,settings)

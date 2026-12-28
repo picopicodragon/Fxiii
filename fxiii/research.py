@@ -1,12 +1,13 @@
 """前向き登録・共通経路の研究台帳。旧DBを開かない。"""
 from pathlib import Path
 from contextlib import contextmanager
-import sqlite3, time
+import sqlite3, time, zlib
 from .mesh import core as m, validation as v
 from .registry import validate_config
 from .contracts import finite, pair, require
 
 SCHEMA="""
+CREATE TABLE IF NOT EXISTS derived_inputs(observation_id TEXT PRIMARY KEY, compressed BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS forecast_observations(
  symbol TEXT, closed_at REAL, observation_id TEXT, received REAL, predictions TEXT,
  PRIMARY KEY(symbol,closed_at));
@@ -98,16 +99,20 @@ class ResearchLedger:
         入力の取得元は別の時点証拠アダプターで検証必須。旧再生CLIからは呼ばない。
         """
         from dataclasses import asdict
-        from .derived.evaluate import evaluate, valid_origin
+        from .derived.evaluate import evaluate, valid_origin, frames_checked
         from .derived.registry import placement
         require(valid_origin(evidence.get("observed_at"),now,120) and finite(atr) and atr>0,"invalid_derived_observation")
         require(pair(evidence.get("symbol")) and isinstance(evidence.get("observation_id"),str) and bool(evidence["observation_id"]),"invalid_derived_identity")
         require(evidence.get("evidence_class")=="prospective_observation","archive_not_forward")
         ids=tuple(modules);require(len(ids)==len(set(ids)),"duplicate_source")
-        payload=m.encode(evidence)
-        records=[evaluate(old,evidence,now,rule_map) for old in ids]
+        payload=m.encode({"ref":evidence["observation_id"]})
+        encoded=m.encode(evidence).encode()
+        checked=frames_checked(evidence.get("frames",{}),evidence["observed_at"])
+        records=[evaluate(old,evidence,now,rule_map,_checked=checked) for old in ids]
         groups={}
         with self.db() as db:
+            db.execute("INSERT INTO derived_inputs VALUES(?,?)",
+                       (evidence["observation_id"],zlib.compress(encoded,1)))
             v.initialize(db,self.key,now)
             active={m.decode(r[0])["direction"] for r in db.execute("SELECT config FROM mv_candidates WHERE account=? AND server=? AND cohort='forward' AND state!='parked'",self.key)}
             for result in records:
@@ -130,6 +135,14 @@ class ResearchLedger:
                 else:
                     db.execute("INSERT INTO mesh_events(account,server,symbol,side,at,horizon,sources,features,selectors,policy_evidence,atr,received_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(*self.key,evidence["symbol"],side,now,horizon,m.encode(sources),m.encode(features),m.encode(selectors),m.encode({}),atr,now))
         return {"evaluations":[asdict(r) for r in records],"mesh_paths":len(groups),"execution":False}
+
+    def derived_input(self, raw):
+        value=m.decode(raw)
+        if set(value)!={"ref"}:
+            return value
+        with self.db() as db:
+            row=db.execute("SELECT compressed FROM derived_inputs WHERE observation_id=?",(value["ref"],)).fetchone()
+        return m.decode(zlib.decompress(row[0]))
 
     def capture_native(self, obs, p, ctx, contract, limits_by_book, reference, conversion,
                        settings, now, *, prior=None, model=None, anchor=None, adaptive_samples=()):

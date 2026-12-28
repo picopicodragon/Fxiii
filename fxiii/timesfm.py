@@ -143,7 +143,8 @@ def schedule(provider, peers):
             with closing(provider.ledger.connect()) as db:
                 last = db.execute("SELECT MAX(at) FROM ai_calls WHERE operation='bigquery_forecast'").fetchone()[0]
             if last is None or now-last>=INTERVAL:
-                provider.cloud_job = POOL.submit(run,provider,series)
+                start=int(now//INTERVAL)*4%len(series)
+                provider.cloud_job = POOL.submit(run,provider,(series[start:]+series[:start])[:4])
     except Exception:
         return  # Unavailable side research must never interrupt the market feed.
 
