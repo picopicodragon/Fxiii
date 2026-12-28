@@ -53,7 +53,7 @@ class Ledger:
         date=datetime.fromtimestamp(now,JST);month=date.strftime("%Y-%m");day=date.strftime("%Y-%m-%d")
         cost=policy.estimate(policy.max_input_tokens,policy.max_output_tokens)
         if operation=="bigquery_forecast" or fixed_job_jpy is not None:
-            require((layer,operation,model)==("L1","bigquery_forecast","TimesFM 2.5")
+            require((layer,operation)==("L1","bigquery_forecast") and model in ("TimesFM 2.5","TimesFM 3.0")
                     and fixed_job_jpy==2.5 and interval>=43200, "invalid_fixed_job")
             cost=fixed_job_jpy
         with closing(self.connect()) as db,db:
