@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-import sqlite3, math
+import sqlite3, math, json
 from contextlib import closing
 from .contracts import finite,require
 
@@ -34,6 +34,15 @@ class Ledger:
                 status TEXT NOT NULL, cap_violation INTEGER NOT NULL DEFAULT 0);""")
     def connect(self):
         db=sqlite3.connect(self.path,timeout=10);db.row_factory=sqlite3.Row;return db
+    def monthly_limit(self):
+        try:
+            data = json.loads((self.path.parent / "budget.local.json").read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            return None
+        limit = data.get("monthly_jpy") if isinstance(data, dict) else None
+        require(finite(limit) and limit > 0, "invalid_local_budget")
+        return limit
+
     def reserve(self,layer,operation,model,interval,policy,now,input_bound):
         policy.validate()
         require(layer in ("L1","L2","L3") and bool(operation) and bool(model) and finite(now) and now>0 and type(interval) is int and interval>=60 and type(input_bound) is int and 0<input_bound<=policy.max_input_tokens,"call_gate_invalid")
@@ -42,7 +51,9 @@ class Ledger:
         with closing(self.connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
             totals=db.execute("SELECT COALESCE(SUM(COALESCE(actual_jpy,reserved_jpy)),0),COALESCE(MAX(cap_violation),0) FROM ai_calls WHERE month=?",(month,)).fetchone()
-            require(not totals[1] and totals[0]+cost<=policy.monthly_jpy,"monthly_budget_gate")
+            limit = self.monthly_limit()
+            ceiling = min(limit, policy.monthly_jpy) if limit is not None else policy.monthly_jpy
+            require(not totals[1] and totals[0]+cost<=ceiling,"monthly_budget_gate")
             require(db.execute("SELECT COUNT(*) FROM ai_calls WHERE day=?",(day,)).fetchone()[0]<policy.max_calls_per_day,"daily_call_gate")
             last=db.execute("SELECT MAX(at) FROM ai_calls WHERE layer=? AND operation=?",(layer,operation)).fetchone()[0]
             require(last is None or now-last>=interval,"interval_gate")
@@ -66,5 +77,5 @@ class Ledger:
                 SUM(CASE WHEN actual_jpy IS NULL THEN reserved_jpy ELSE 0 END) reserved_unknown_jpy,
                 SUM(actual_jpy IS NULL) unknown_cost,SUM(cap_violation) over_cap
                 FROM ai_calls WHERE month=? GROUP BY layer,operation,model""",(month,))]
-        return {"month_jst":month,"usage":rows,"estimated_known_jpy":sum(r["estimated_jpy"] or 0 for r in rows),
+        return {"month_jst":month,"monthly_jpy":self.monthly_limit(),"usage":rows,"estimated_known_jpy":sum(r["estimated_jpy"] or 0 for r in rows),
                 "reserved_unknown_jpy":sum(r["reserved_unknown_jpy"] for r in rows)}

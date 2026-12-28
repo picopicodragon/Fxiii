@@ -7,6 +7,20 @@ from fxiii.contracts import Observation,ModelSettings,ResearchCandidate
 from fxiii.mesh import core
 
 class AiProviderTests(unittest.TestCase):
+    def test_local_monthly_ceiling_across_layers(self):
+        with tempfile.TemporaryDirectory() as d:
+            ledger = Ledger(Path(d) / "budget.db")
+            config = Path(d) / "budget.local.json"
+            config.write_text('{"monthly_jpy":5}', encoding="utf-8")
+            policy = Budget(100, 5, 1000, 1000, 3000, 1000)
+            now = 1800000000
+            ledger.reserve("L1", "outlook", "mock", 60, policy, now, 1000)
+            self.assertEqual(ledger.report(now)["monthly_jpy"], 5)
+            with self.assertRaisesRegex(ValueError, "monthly_budget_gate"):
+                ledger.reserve("L2", "selection", "mock", 60, policy, now, 1000)
+            config.write_text('{"monthly_jpy":false}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "invalid_local_budget"):
+                ledger.reserve("L2", "selection", "mock", 60, policy, now, 1000)
     def test_budget_unknown_retained_and_interval_atomic(self):
         with tempfile.TemporaryDirectory() as d:
             l=Ledger(Path(d)/"b.db");now=1800000000
