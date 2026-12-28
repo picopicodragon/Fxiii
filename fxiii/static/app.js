@@ -66,7 +66,7 @@ function renderSkips(){
  const study=live && Date.now()/1000-live.at<90 ? live.abstention : null;
  const volume=live && Date.now()/1000-live.at<90 ? live.tick_volume : null;
  const pairs=volume?.eligible||[];
- $("volume-state").textContent=pairs.length ? "観測可能 "+pairs.length+" ペア" : "観測待ち";
+ $("volume-state").textContent=pairs.length ? "観測可能 "+pairs.length+" ペア ／ 補助観測 "+number(live.sampling?.quotes)+" 件（起動後）" : "観測待ち";
  $("volume-pairs").textContent=pairs.map(s=>s+" "+number(volume.activity?.[s])+"倍").join(" ／ ");
  const basisNames={raw:"未調整",seasonal:"季節調整",price:"価格のみ",missing:"欠測",direct:"出来高"};
  table($("volume-trials"),["仮説","足","区分","判定","件数","決済","欠測","平均bp","費用2倍bp"],

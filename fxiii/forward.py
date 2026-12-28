@@ -3,6 +3,7 @@ import argparse
 from contextlib import closing
 import json
 import os
+import sqlite3
 import threading
 import time
 
@@ -105,6 +106,17 @@ def observe(runtime, provider, bridge, spread):
     return runtime.cycle(bridge, spread, **options)
 
 
+def sample(runtime,bridge,stop):
+    # Independent market receipts while research or approved model requests run.
+    total=errors=0
+    while not stop.wait(2):
+        try:
+            total+=runtime.sample_quotes(bridge)
+        except (ValueError,IndexError,OSError,OverflowError,sqlite3.Error):
+            errors+=1
+        runtime.sampling=dict(at=time.time(),quotes=total,errors=errors)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--research-ai", action="store_true")
@@ -116,6 +128,9 @@ def main():
     provider = ResearchProvider(root, runtime) if args.research_ai else None
     with make_server(root) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        stop=threading.Event()
+        sampler=threading.Thread(target=sample,args=(runtime,default_root(),stop),daemon=True)
+        sampler.start()
         cycles = 0
         failures = 0
         while not (root / "forward.stop").exists():
@@ -141,6 +156,7 @@ def main():
                                                   monthly_jpy=client.policy.operation_monthly_jpy,
                                                   daily_jpy=client.policy.operation_daily_jpy)
             row.update(pid=os.getpid(), at=time.time(), cycles=cycles, failures=failures, roles=roles,
+                       sampling=getattr(runtime,"sampling",None),
                        ai_failure=next((r["failure"] for r in roles.values() if r["failure"]), None),
                        model=provider.settings.model if provider else None, dispatch=False)
             temp = root / "forward.tmp"
@@ -149,6 +165,8 @@ def main():
             if failures >= 3:
                 raise RuntimeError("repeated_observation_failure")
             time.sleep(max(1, 15 - (time.monotonic() - started)))
+        stop.set()
+        sampler.join(timeout=12)
         server.shutdown()
 
 

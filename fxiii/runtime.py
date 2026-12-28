@@ -15,7 +15,7 @@ from .research import ResearchLedger
 from .mesh import core, forecast
 from .derived.registry import placement
 from .derived import volume, relative
-from .market_feed import collect,default_root
+from .market_feed import collect,default_root,expected_session
 from .selection import run as select, AISelector, candidates_from_ledger
 from .ai_openai import Analyst
 
@@ -68,14 +68,31 @@ class Runtime:
         return registered
     def ingest_quote(self,data):
         o=data["observation"]
-        if o["received"]-o["origin"]>5:return False
+        return bool(self.store_quotes([(o,data["condition"])]))
+
+    def store_quotes(self,rows):
+        count=0
         with closing(sqlite3.connect(self.market_path,timeout=10)) as db,db:
-            # Store actual observed receipt, no interpolated price. Stale last tick
-            # cannot be turned into a series of apparently fresh fills.
-            last=db.execute("SELECT origin,bid,ask FROM observed_quotes WHERE symbol=? ORDER BY at DESC LIMIT 1",(o["symbol"],)).fetchone()
-            if last and o["origin"]<=last[0]:return False
-            db.execute("INSERT OR IGNORE INTO observed_quotes VALUES(?,?,?,?,?,?)",(o["symbol"],o["received"],o["origin"],o["bid"],o["ask"],canonical({"condition":data["condition"]})))
-        return True
+            # Serialize with the slow research cycle. Never fill twice from one tick.
+            db.execute("BEGIN IMMEDIATE")
+            for o,condition in rows:
+                if not 0<=o["received"]-o["origin"]<=5:
+                    continue
+                last=db.execute("SELECT origin,at FROM observed_quotes WHERE symbol=? ORDER BY at DESC LIMIT 1",(o["symbol"],)).fetchone()
+                if last and (o["origin"]<=last[0] or o["received"]<=last[1]):
+                    continue
+                db.execute("INSERT INTO observed_quotes VALUES(?,?,?,?,?,?)",(o["symbol"],o["received"],o["origin"],o["bid"],o["ask"],canonical({"condition":condition})))
+                count+=1
+        return count
+
+    def sample_quotes(self,bridge,clock=time.time):
+        if expected_session(clock())!="open":
+            return 0
+        _,_,quotes,_=currency.read(bridge,clock)
+        received=clock()
+        return self.store_quotes([(dict(symbol=s,origin=q["quote_at"],received=received,
+                                        bid=q["bid"],ask=q["ask"]),"unknown")
+                                  for s,q in quotes.items() if 0<=received-q["quote_at"]<=5])
     def claim_cycle(self,obs,now):
         with closing(sqlite3.connect(self.market_path,timeout=10)) as db,db:
             db.execute("BEGIN IMMEDIATE")
