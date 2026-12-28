@@ -122,18 +122,14 @@ class Runtime:
             for d in feed["observations"].values():quote_count+=self.ingest_quote(d)
         settled=self.settle(clock())
         self.ledger.tick(clock())
-        ai_symbol = None
+        claimed = {}
         forecast_counts = Counter()
-        if provider1 and settings1 and settings1.enabled and feed["expected_session"] == "open" and not self.journal.emergency():
-            symbols = sorted(s for s, data in feed["observations"].items()
-                             if data["frames"] and started - data["observation"]["origin"] <= 5)
-            if symbols:
-                ai_symbol = symbols[int(started // settings1.interval_seconds) % len(symbols)]
         for s,d in feed["observations"].items():
             obs=Observation(**d["observation"]);now=clock()
             try:obs.validate(now)
             except ValueError:continue
             if not self.claim_cycle(obs,now):continue
+            claimed[s] = (obs, d)
             frames=d["frames"];h=frames.get("H1",{}).get("bars",[])
             if feed["expected_session"] == "open":
                 status = self.capture_forecast(obs, frames, d["condition"], now, spread_cap)
@@ -161,6 +157,23 @@ class Runtime:
                 if finite(atr) and atr>0:
                     result=self.ledger.capture_derived(evidence,ANCHORS,now,atr)
                     evaluations.update(x["status"] for x in result["evaluations"])
+        ai_symbol = None
+        if provider1 and settings1 and settings1.enabled and feed["expected_session"] == "open" and not self.journal.emergency():
+            available = sorted(s for s, (obs, data) in claimed.items()
+                               if data["frames"] and 0 <= clock() - obs.origin <= 5)
+            with self.ledger.db() as db:
+                active = {row[0] for row in db.execute(
+                    "SELECT DISTINCT symbol FROM mesh_events WHERE account=? AND server=? AND at>=?",
+                    (*self.ledger.key, started))}
+            symbols = [s for s in available if s in active]
+            if not symbols and started >= getattr(provider1, "prefer_signals_until", 0):
+                symbols = available
+            if symbols:
+                ai_symbol = symbols[int(started // settings1.interval_seconds) % len(symbols)]
+        # Write the scheduled decision last so the dashboard shows the model's actual review.
+        for s in sorted(claimed, key=lambda symbol: symbol == ai_symbol):
+            obs, d = claimed[s]
+            now = clock()
             if s == ai_symbol and not self.journal.emergency():
                 usage_logged=False
                 try:

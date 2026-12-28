@@ -7,6 +7,18 @@ from fxiii.contracts import Observation,ModelSettings,ResearchCandidate
 from fxiii.mesh import core
 
 class AiProviderTests(unittest.TestCase):
+    def test_budget_is_reserved_by_operation_across_models(self):
+        with tempfile.TemporaryDirectory() as d:
+            ledger = Ledger(Path(d)/"budget.db")
+            policy = Budget(100, 20, 1000, 1000, 3000, 1000, 8, 5)
+            now = 1800000000
+            ledger.reserve("L2", "contextual_selection", "primary", 60, policy, now, 100)
+            with self.assertRaisesRegex(ValueError, "operation_budget_gate"):
+                ledger.reserve("L2", "contextual_selection", "other", 60, policy, now+60, 100)
+            ledger.reserve("L2", "independent_selection", "other", 60, policy, now+60, 100)
+            ledger.reserve("L2", "contextual_selection", "primary", 60, policy, now+86400, 100)
+            with self.assertRaisesRegex(ValueError, "operation_budget_gate"):
+                ledger.reserve("L2", "contextual_selection", "primary", 60, policy, now+172800, 100)
     def test_local_monthly_ceiling_across_layers(self):
         with tempfile.TemporaryDirectory() as d:
             ledger = Ledger(Path(d) / "budget.db")

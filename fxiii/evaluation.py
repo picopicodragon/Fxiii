@@ -98,7 +98,15 @@ def report(journal, ledger, cutoff, *, latest_only=False):
                 continue
             counts["selected" if selected else "model_abstained"] += 1
             results = {o["option_id"]: outcome(db, ledger.key, decision, o, cutoff) for o in options}
+            independent = review.get("independent", {})
+            comparison = None
+            if independent.get("status") == "valid":
+                alternative = independent["response"]["option_id"]
+                comparison = {"model": independent["model"], "selected": alternative,
+                              "agreed": selected == alternative,
+                              "comparisons": compare(dict(decision, option_id=alternative), options, results)}
             rows.append({"decision_id": pair["id"], "observation_id": decision["observation_id"],
+                         "independent": comparison,
                          "mode": decision["mode"], "model": decision["model"], "selected": selected,
                          "outlook": review["outlook"], "results": results,
                          "comparisons": compare(decision, options, results)})

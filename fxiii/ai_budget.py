@@ -17,7 +17,11 @@ class Budget:
     output_jpy_per_million:float
     max_input_tokens:int
     max_output_tokens:int
+    operation_monthly_jpy:float | None = None
+    operation_daily_jpy:float | None = None
     def validate(self):
+        for limit in (self.operation_monthly_jpy, self.operation_daily_jpy):
+            require(limit is None or finite(limit) and limit > 0, "invalid_operation_limit")
         require(all(finite(x) and x>=0 for x in (self.monthly_jpy,self.input_jpy_per_million,self.output_jpy_per_million)) and self.monthly_jpy>0,"budget_not_configured")
         require(all(type(n) is int and n>0 for n in (self.max_calls_per_day,self.max_input_tokens,self.max_output_tokens)),"invalid_budget")
     def estimate(self,a,b):
@@ -54,6 +58,14 @@ class Ledger:
             limit = self.monthly_limit()
             ceiling = min(limit, policy.monthly_jpy) if limit is not None else policy.monthly_jpy
             require(not totals[1] and totals[0]+cost<=ceiling,"monthly_budget_gate")
+            for column, period, cap in (("month", month, policy.operation_monthly_jpy),
+                                        ("day", day, policy.operation_daily_jpy)):
+                if cap is None:
+                    continue
+                spent = db.execute(f"""SELECT COALESCE(SUM(COALESCE(actual_jpy,reserved_jpy)),0)
+                                       FROM ai_calls WHERE {column}=? AND layer=? AND operation=?""",
+                                   (period, layer, operation)).fetchone()[0]
+                require(spent + cost <= cap, "operation_budget_gate")
             require(db.execute("SELECT COUNT(*) FROM ai_calls WHERE day=?",(day,)).fetchone()[0]<policy.max_calls_per_day,"daily_call_gate")
             last=db.execute("SELECT MAX(at) FROM ai_calls WHERE layer=? AND operation=?",(layer,operation)).fetchone()[0]
             require(last is None or now-last>=interval,"interval_gate")
