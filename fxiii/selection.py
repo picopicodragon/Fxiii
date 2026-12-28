@@ -234,7 +234,7 @@ def independent_review(client, payload, obs, outlook, options, journal, clock):
     return result
 
 
-def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,strength=None):
+def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,strength=None,research_context=None):
     """Run after L1 has independently validated its response. Actual model can
     choose null even if candidates qualify. Never fall back to a mechanical pick.
     exploratory=True is an explicit paper-only experiment, not a qualified decision.
@@ -244,11 +244,18 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,s
             "reason":"no_trade","status":"no_trade","mode":"exploratory_shadow" if exploratory else "qualified_shadow",
             "policy":POLICY_VERSION,"dispatch":False,"execution":False}
     review={"observation_id":obs.id,"symbol":obs.symbol,"options":[],"exclusions":[],"outlook":None}
+    review["research_context"] = research_context or {}
     try:
         obs.validate(now);outlook.validate(obs,now)
         review["outlook"]=asdict(outlook)
         if outlook.direction=="UNKNOWN" or outlook.regime=="unknown" or outlook.direction=="NEUTRAL" and outlook.regime!="range":
             result["reason"]="outlook_uncertain"
+            try:
+                opts,excluded,dirty=candidates_from_ledger(ledger,obs,now)
+                review.update(options=[asdict(o) for o in opts],exclusions=excluded,dirty_days=dirty)
+                result.update(considered=len(opts),permitted=0)
+            except (ValueError,TypeError,KeyError):
+                review["exclusions"]=[{"reason":"candidate_evidence_unavailable"}]
         else:
             opts,excluded,dirty=candidates_from_ledger(ledger,obs,now)
             review.update(options=[asdict(o) for o in opts],exclusions=excluded,dirty_days=dirty)

@@ -28,6 +28,7 @@ class Journal:
     def decision(self,layer,payload,at=None):
         with self.connect() as db: db.execute("INSERT INTO decisions(at,layer,payload) VALUES(?,?,?)",(time.time() if at is None else at,layer,canonical(payload)))
     def record_selection(self, review, started, result, finished):
+        review = dict(review,abstention_version=1)
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if "decided_at" in result and self._stopped(db):

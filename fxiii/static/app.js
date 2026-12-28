@@ -43,7 +43,40 @@ function renderCurrency(data){
    ? "1時間後の仮想成績 · スプレッド込み平均 "+number(t.mean_bp)+" bp · 確定 "+t.settled+" / "+t.total+"件 · 期限切れ "+t.missing+"件"
    : "";
 }
+function renderSkips(){
+ const live=state.forward;
+ const study=live && Date.now()/1000-live.at<90 ? live.abstention : null;
+ const cohort=$("skip-cohort").value;
+ const horizon=Number($("skip-horizon").value);
+ const names={model_abstained:"AI見送り",interval_wait:"判定周期待ち",layer1_ai_disabled:"第1層無効の記録",
+   layer1_not_scheduled:"今回の対象外",outlook_uncertain:"相場判断不確実",decision_failed:"判断エラー",
+   layer1_failed_or_stale:"第1層失敗・期限切れ",market_observation_unavailable:"市場観測なし",
+   no_contextually_qualified_candidate:"適格候補なし",provider_paused:"AI接続休止",emergency_stop:"緊急停止",
+   market_closed:"休場",layer2_ai_disabled:"第2層無効"};
+ const label=r=>names[r.reason] || r.reason;
+ const selected=r=>r.cohort===cohort;
+ const groups=(study?.groups || []).filter(selected);
+ const sum=k=>groups.reduce((n,g)=>n+g[k],0);
+ $("skip-status").textContent=study?.error ? "集計処理を確認してください" : !study ? "更新待ち" :
+   "見送り・対象外 "+sum("total")+"件 ／ 候補あり "+sum("with_options")+"件 ／ 観測IDなし "+sum("unobserved")+"件";
+ table($("skip-options"),["理由","候補あり","確定","待機","欠測","回避損失","逸失利益","見送り価値","費用2倍時の価値"],
+   (study?.candidates || []).filter(selected).map(r=>[label(r),r.total,r.complete,r.pending,r.missing,
+     number(r.avoided),number(r.missed),number(r.net==null?null:-r.net),number(r.stress==null?null:-r.stress)]));
+ table($("skip-paths"),["理由","全件","確定","待機","欠測","買い","売り","買い・幅2倍","売り・幅2倍"],
+   groups.map(g=>{
+     const r=study.paths.find(p=>selected(p)&&p.reason===g.reason&&p.horizon===horizon);
+     return [label(g),g.total,r?.filled,r?.pending,r?.missing,number(r?.buy),number(r?.sell),
+       number(r?.buy_stress),number(r?.sell_stress)];
+   }));
+ $("skip-context").hidden=cohort!=="forward";
+ const tags={wide:"スプレッド超過",missing_h1:"1時間足不足",no_strength:"独立強度なし",available:"強度あり"};
+ table($("skip-tags"),["理由","観測条件","全件","確定","買い","売り","強度に順行"],
+   (study?.conditions || []).map(r=>[label(r),tags[r.tag],r.total,r.filled,number(r.buy),number(r.sell),number(r.aligned)]));
+}
+$("skip-cohort").onchange=renderSkips;
+$("skip-horizon").onchange=renderSkips;
 function renderSelection(j){
+ renderSkips();
  const forward = state.forward;
  const fresh = forward && Date.now()/1000 - forward.at < 90;
  renderCurrency(fresh ? forward.currency : null);

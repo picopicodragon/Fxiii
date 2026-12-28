@@ -10,7 +10,7 @@ import statistics
 import time
 from .contracts import Observation, ModelSettings, Usage, require, finite
 from .journal import Journal,canonical
-from . import panel, timesfm, currency
+from . import panel, timesfm, currency, abstention
 from .research import ResearchLedger
 from .mesh import core, forecast
 from .derived.registry import placement
@@ -112,7 +112,7 @@ class Runtime:
             self.ledger.settle(r["symbol"],r["side"],r["at"],r["horizon"],qs,ctx,now,long=long)
             count+=1
         return count
-    def cycle(self,bridge,spread_cap,*,clock=time.time,provider1=None,provider2=None,settings1=None,settings2=None,exploratory=False,cloud_provider=None):
+    def cycle(self,bridge,spread_cap,*,clock=time.time,provider1=None,provider2=None,settings1=None,settings2=None,exploratory=False,cloud_provider=None,idle_reason=None):
         require(finite(spread_cap) and 0<spread_cap<=10,"invalid_research_spread")
         started=clock();registered=self.seed(started)
         key,quotes,snapshot = currency.observe(bridge,self.root/"currency.sqlite3",clock)
@@ -182,6 +182,10 @@ class Runtime:
         for s in sorted(claimed, key=lambda symbol: symbol == ai_symbol):
             obs, d = claimed[s]
             now = clock()
+            context = dict(condition=d["condition"], session=feed["expected_session"],
+                           spread_exceeded=(obs.ask-obs.bid) > spread_cap*(.01 if s.endswith("JPY") else .0001),
+                           missing_h1="H1" not in d["frames"],
+                           strength_bp=(d["strength"] or {}).get("H1",{}).get("excluding_target_bp"))
             if s == ai_symbol and not self.journal.emergency():
                 usage_logged=False
                 try:
@@ -190,7 +194,7 @@ class Runtime:
                     self.journal.use(u,clock());usage_logged=True;out.validate(obs,clock())
                     self.journal.decision("L1",asdict(out),clock())
                     panel.submit(provider1,"L1",obs,d["evidence"],out.direction)
-                    decision=select(obs,out,self.ledger,AISelector(provider2) if provider2 else None,settings2 or ModelSettings("disabled",60),self.journal,clock,exploratory=exploratory,strength=d["strength"])
+                    decision=select(obs,out,self.ledger,AISelector(provider2) if provider2 else None,settings2 or ModelSettings("disabled",60),self.journal,clock,exploratory=exploratory,strength=d["strength"],research_context=context)
                     decisions.append(decision);continue
                 except Exception as exc:
                     # No mechanical substitute for unavailable L1.
@@ -198,18 +202,29 @@ class Runtime:
                     self.journal.decision("L1",{"observation_id":obs.id,"symbol":s,"reason":"fail_closed:"+type(exc).__name__,"dispatch":False},clock())
                     reason="layer1_failed_or_stale"
             else:
-                reason = "layer1_not_scheduled" if provider1 else "layer1_ai_disabled"
+                reason = idle_reason or ("layer1_not_scheduled" if provider1 else "layer1_ai_disabled")
+                if provider1 and self.journal.emergency():
+                    reason = "emergency_stop"
+                elif feed["expected_session"]!="open":
+                    reason = "market_closed"
                 self.journal.decision("L1",{"observation_id":obs.id,"symbol":s,"reason":reason,"dispatch":False},clock())
             try:options,exclusions,dirty=candidates_from_ledger(self.ledger,obs,clock())
             except (ValueError,TypeError,KeyError):options,exclusions,dirty=[],[{"reason":"candidate_evidence_unavailable"}],None
             review={"observation_id":obs.id,"symbol":s,"options":[asdict(x) for x in options],"exclusions":exclusions,"dirty_days":dirty,"outlook":None}
             decision={"observation_id":obs.id,"symbol":s,"strategy_id":None,"status":"no_trade","reason":reason,"considered":len(options),"permitted":0,"dispatch":False}
+            review["research_context"] = context
             self.journal.record_selection(review, now, decision, clock())
             decisions.append(decision)
         if not feed["observations"]:
-            decision={"strategy_id":None,"status":"no_trade","reason":"market_observation_unavailable","dispatch":False}
+            decision={"strategy_id":None,"status":"no_trade","reason":"market_observation_unavailable","dispatch":False,
+                      "abstention_version":1,"feed_status":feed["symbols"]}
             self.journal.decision("L2",decision,clock());decisions.append(decision)
+        try:
+            study = abstention.refresh(self,clock())
+        except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+            study = {"error":type(exc).__name__}
         return {"status":"FXIII_READ_ONLY_RESEARCH_CYCLE_COMPLETE","feed":{k:v for k,v in feed.items() if k!="observations"},
+                "abstention":study,
                 "registered_anchor_count":len(registered),"quotes_recorded":quote_count,"research_evaluations":dict(evaluations),
                 "forecast_counts":dict(forecast_counts),"currency":snapshot,
                 "settled_paths":settled,"selection_count":sum(x.get("strategy_id") is not None for x in decisions),
