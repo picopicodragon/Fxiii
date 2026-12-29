@@ -114,6 +114,13 @@ $("skip-cohort").onchange=renderSkips;
 $("skip-horizon").onchange=renderSkips;
 function renderSelection(j){
  const replay=state.three_layer;
+ const link=state.forward?.research_link;
+ const phases={late:"次の正時待ち",recorded:"観測中",incomplete:"気配不足",holiday:"休場",weekend:"週末"};
+ $("research-link").textContent=link?.at && Date.now()/1000-link.at<180
+   ? ["研究連携（非発注）",phases[link.state]||link.state,"過去検証通過 "+link.lab,
+      "比較成立 "+link.paired,"欠測 "+link.missing,"次回探索用仮説 "+link.hypotheses,
+      "AI参考 "+link.context.length].join(" / ")
+   : "研究連携の更新待ち";
  $("replay-period").textContent=replay ? replay.period+" / "+replay.counts.hours+" 時点・147構成のうち事前指定例" : "集計待ち";
  const names=[{none:"買い固定",consensus:"一致",trend:"順張り"},
   {regime:"局面別",strength:"値動き順",fixed:"ドル円限定",random:"無作為",pass:"見送り"},

@@ -9,7 +9,7 @@ import time
 
 from .ai_budget import Budget, Ledger
 from .ai_openai import Provider
-from . import panel, timesfm, discovery
+from . import panel, timesfm, discovery, research_link
 from .contracts import ModelSettings, require
 from .journal import canonical
 from .market_feed import default_root
@@ -133,6 +133,8 @@ def main():
         stop=threading.Event()
         sampler=threading.Thread(target=sample,args=(runtime,default_root(),stop),daemon=True)
         sampler.start()
+        link=threading.Thread(target=research_link.worker,args=(runtime,stop),daemon=True)
+        link.start()
         cycles = 0
         failures = 0
         missed_updates = 0
@@ -146,6 +148,7 @@ def main():
                 failures += 1
                 row = {"error": type(exc).__name__, "execution": False}
             roles = {}
+            row["research_link"]=getattr(runtime,"link_report",None)
             row["mesh_search"]=search.schedule(runtime)
             if provider:
                 row["discovery"] = discovery.schedule(runtime)
@@ -171,6 +174,7 @@ def main():
             time.sleep(max(1, 15 - (time.monotonic() - started)))
         stop.set()
         sampler.join(timeout=12)
+        link.join(timeout=5)
         server.shutdown()
 
 

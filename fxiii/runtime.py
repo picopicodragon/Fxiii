@@ -231,7 +231,14 @@ class Runtime:
             if s == ai_symbol and not self.journal.emergency():
                 usage_logged=False
                 try:
-                    out,u=Analyst(provider1,d["evidence"]).outlook(obs,settings1)
+                    from . import research_link
+                    hints=research_link.context(self,obs.received)
+                    if hints:
+                        context["portfolio_research"]=hints
+                    analyst=Analyst(provider1,d["evidence"])
+                    if hints:
+                        analyst.portfolio_research=hints
+                    out,u=analyst.outlook(obs,settings1)
                     require(u.layer=="L1" and u.operation=="outlook" and u.model==settings1.model,"usage_scope")
                     self.journal.use(u,clock());usage_logged=True;out.validate(obs,clock())
                     self.journal.decision("L1",asdict(out),clock())

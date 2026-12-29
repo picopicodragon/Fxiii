@@ -210,7 +210,7 @@ def encode(value):
     return json.dumps(value,sort_keys=True,allow_nan=False)
 
 
-def run(periods,*,include_hypotheses=False):
+def run(periods,*,include_hypotheses=False,include_forward=False):
     train,*validation,final=months(periods)
     if final=="202610" or (t.ROOT/("three-layer-"+final+".local.json")).exists():
         raise ValueError("previous_replay")
@@ -228,7 +228,9 @@ def run(periods,*,include_hypotheses=False):
             raise ValueError("hypothesis_limit")
         for h in hypotheses:
             check(h)
-    plan=dict(periods=periods,seed=SEED,grid=GRID,hypotheses=hypotheses,version="0.5.1",
+    from . import research_link
+    forward=research_link.hypotheses(t.ROOT.parent) if include_forward else []
+    plan=dict(forward=forward,periods=periods,seed=SEED,grid=GRID,hypotheses=hypotheses,version="0.5.2",
               fee_bp=FEE,baseline=BASE,dispatch=False,execution=False,total_net=None)
     ident=sha256(encode(plan).encode()).hexdigest()[:16]
     path=root/(ident+".local.json")
@@ -247,7 +249,7 @@ def run(periods,*,include_hypotheses=False):
             db.execute("INSERT OR IGNORE INTO seen VALUES(?,?,?)",(p,"final" if p==final else "study",ident))
     save()
     frames,report["inputs"][train]=read_month(train)
-    trials=discover(frames,hypotheses)
+    trials=discover(frames,hypotheses+forward)
     del frames
     report["trials"]=list(trials.values())
     top=sorted((x for x,r in trials.items() if r["eligible"] and r["score"]>0),
@@ -288,6 +290,7 @@ def run(periods,*,include_hypotheses=False):
             and result["stress3_jpy"]>0 and result["modeled_jpy"]>max(0,control["modeled_jpy"])):
         report["status"]="needs_tick_and_forward_confirmation"
     save()
+    research_link.publish(t.ROOT.parent,ident,report)
     return path
 
 
@@ -295,5 +298,6 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("months",nargs=5)
     parser.add_argument("--include-hypotheses",action="store_true")
+    parser.add_argument("--include-forward",action="store_true")
     args=parser.parse_args()
-    run(args.months,include_hypotheses=args.include_hypotheses)
+    run(args.months,include_hypotheses=args.include_hypotheses,include_forward=args.include_forward)
