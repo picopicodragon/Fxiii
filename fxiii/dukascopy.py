@@ -1,6 +1,6 @@
 """Dukascopy hourly tick store, deliberately separate from forward ledgers."""
-import argparse
-from contextlib import closing
+
+
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
@@ -9,7 +9,7 @@ import lzma
 import math
 import os
 from pathlib import Path
-import shutil
+
 import sqlite3
 import struct
 import time
@@ -94,10 +94,7 @@ def replay(ticks,at,horizon,side,atr):
 
 
 def fetch(symbol,t):
-    with closing(http.client.HTTPSConnection("datafeed.dukascopy.com",timeout=30)) as conn:
-        conn.request("GET",location(symbol,t),headers={"User-Agent":"Fxiii historical research/1"})
-        response=conn.getresponse()
-        return response.status,response.getheader("Retry-After"),response.read(LIMIT+1)
+    raise RuntimeError("Dukascopy download retired")
 
 
 def delay(header,now):
@@ -168,43 +165,5 @@ def plan(now,priority,symbols):
                 yield s,t
 
 
-def collect(root,priority,symbols):
-    root.mkdir(parents=True,exist_ok=True)
-    with closing(sqlite3.connect(root/"ticks.sqlite3",timeout=20)) as db:
-        db.executescript(SCHEMA)
-        while not (root/"stop").exists():
-            row=db.execute("SELECT until_at FROM control WHERE id=1").fetchone()
-            if row and row[0]>time.time():
-                time.sleep(max(0,min(30,row[0]-time.time())))
-                continue
-            start=time.time()
-            for s,t in plan(start,priority,symbols):
-                if (root/"stop").exists():
-                    return
-                if time.time()-start>3600:
-                    break
-                r=db.execute("SELECT state,retry FROM hours WHERE symbol=? AND t=?",(s,t)).fetchone()
-                if r and (r[0]=="ok" or r[1]>start):
-                    continue
-                if shutil.disk_usage(root).free<100*1024**3:
-                    with db:
-                        db.execute("INSERT OR REPLACE INTO control VALUES(1,'low_disk',?,0,?)",(time.time()+3600,time.time()))
-                    break
-                step(db,s,t)
-                time.sleep(2)
-                if db.execute("SELECT until_at FROM control WHERE id=1").fetchone()[0]>time.time():
-                    break
-            else:
-                time.sleep(60)
-
-
-def main():
-    p=argparse.ArgumentParser()
-    p.add_argument("--priority",nargs="*",choices=DIRECT,default=[])
-    p.add_argument("--symbols",nargs="+",choices=DIRECT,required=True)
-    args=p.parse_args()
-    collect(ROOT,args.priority,args.symbols)
-
-
-if __name__=="__main__":
-    main()
+if __name__=='__main__':
+    raise SystemExit('Dukascopy retired. Use fxiii.history.')
