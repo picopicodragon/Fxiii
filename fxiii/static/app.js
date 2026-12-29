@@ -113,6 +113,15 @@ function renderSkips(){
 $("skip-cohort").onchange=renderSkips;
 $("skip-horizon").onchange=renderSkips;
 function renderSelection(j){
+ const replay=state.three_layer;
+ $("replay-period").textContent=replay ? replay.period+" / "+replay.counts.hours+" 時点・147構成のうち事前指定例" : "集計待ち";
+ const names=[{none:"買い固定",consensus:"一致",trend:"順張り"},
+  {regime:"局面別",strength:"値動き順",fixed:"ドル円限定",random:"無作為",pass:"見送り"},
+  {fixed:"固定",risk:"損失幅連動",adaptive:"強度・損失連動"}];
+ table($("replay-grid"),["第1層","第2層","配分","約定","欠測","概算円","費用3倍 円","最大DD %","最大倍率"],
+   Object.entries(replay?.rows || {}).map(([key,v])=>[
+    ...key.split("/").map((x,i)=>names[i][x]||x),v.counts.filled||0,v.counts.missing||0,
+    number(v.modeled_jpy),number(v.stress3_jpy),number(v.max_drawdown*100),number(v.peak_leverage)]));
  renderSkips();
  const forward = state.forward;
  const fresh = forward && Date.now()/1000 - forward.at < 90;

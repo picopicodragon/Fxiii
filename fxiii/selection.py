@@ -5,7 +5,7 @@ import math
 from collections import defaultdict, Counter
 from .contracts import require, finite, Usage
 from .journal import canonical
-from . import panel
+from . import panel, allocation
 from .mesh import core, validation as mv
 
 POLICY_VERSION="contextual-selection-v2"
@@ -238,7 +238,7 @@ def independent_review(client, payload, obs, outlook, options, journal, clock):
     return result
 
 
-def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,strength=None,research_context=None,ticks=None):
+def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,strength=None,research_context=None,ticks=None,paper_account=None):
     """Run after L1 has independently validated its response. Actual model can
     choose null even if candidates qualify. Never fall back to a mechanical pick.
     exploratory=True is an explicit paper-only experiment, not a qualified decision.
@@ -247,6 +247,7 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,s
     result={"observation_id":obs.id,"symbol":obs.symbol,"strategy_id":None,"option_id":None,"side":None,"horizon_seconds":None,
             "reason":"no_trade","status":"no_trade","mode":"exploratory_shadow" if exploratory else "qualified_shadow",
             "policy":POLICY_VERSION,"dispatch":False,"execution":False}
+    result["allocation"]=allocation.refuse("abstain")
     review={"observation_id":obs.id,"symbol":obs.symbol,"options":[],"exclusions":[],"outlook":None}
     review["research_context"] = research_context or {}
     try:
@@ -302,10 +303,12 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,s
                     obs.validate(finished)
                     outlook.validate(obs, finished)
                 result.update(reason=raw["reason"],evidence_ids=raw["evidence_ids"],comparisons=raw["comparisons"],decided_at=finished)
+                result["allocation"]=allocation.recommendation(selected,outlook.confidence,paper_account)
                 if selected:
                     result.update(status="hypothetical_selection",strategy_id=selected.candidate_id,option_id=selected.option_id,
                         side=selected.side,horizon_seconds=selected.horizon_seconds,source=selected.source,qualification=selected.status,
                         valid_until=min(outlook.valid_until,obs.origin+120))
     except Exception as exc:
+        result["allocation"]=allocation.refuse("invalid_decision")
         result.update(strategy_id=None,option_id=None,side=None,horizon_seconds=None,status="no_trade",reason="fail_closed:"+type(exc).__name__)
     return journal.record_selection(review, now, result, clock())
