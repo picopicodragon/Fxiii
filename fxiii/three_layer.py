@@ -69,18 +69,18 @@ def outlook(name,f,learned):
     return {"trend":slow,"fast":fast,"reverse":-slow}[name]
 
 
-def trade(rows,at,f,side,wait):
+def trade(rows,at,f,side,wait,*,delay=None,loss=2,gain=1.5,end=30):
     # Orders are decided at the hour. First possible fill is one full minute later.
-    offset=6 if wait else 1
+    offset=(6 if wait else 1) if delay is None else delay
     entry=None
-    for i in range(offset,31):
+    for i in range(offset,end+1):
         if i>=len(rows) or rows[i][0]!=(at+i*60)*1000:
             return None
         _,o,h,l,c=rows[i]
         if entry is None:
             entry=o
-        stop=entry-side*2*f["atr"]
-        target=entry+side*1.5*f["atr"]
+        stop=entry-side*loss*f["atr"]
+        target=entry+side*gain*f["atr"]
         # Stop first on ambiguous OHLC paths. Gaps through stops use the worse open.
         if (l<=stop if side==1 else h>=stop):
             close=min(stop,o) if side==1 else max(stop,o)
