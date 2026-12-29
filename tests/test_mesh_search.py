@@ -19,6 +19,45 @@ def event(t):
 
 
 class SearchTests(unittest.TestCase):
+    def test_transfer_requires_both_windows_and_new_registration(self):
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            ledger=ResearchLedger(root/"mesh.sqlite3")
+            ledger.tick(100*m.DAY)
+            body=m.encode(dict(m.DEFAULT,direction=SOURCE,entry="WAIT_5M",exit="BRACKET"))
+            ident=s.sha256(body.encode()).hexdigest()
+            def candidates():
+                with ledger.db() as db:
+                    return db.execute("SELECT registered,state FROM mv_candidates WHERE config=?",(body,)).fetchall()
+            with closing(sqlite3.connect(root/"mesh-search.sqlite3")) as db:
+                db.executescript(s.SCHEMA)
+                db.execute("INSERT INTO runs VALUES(1,0,0,100,'{}')")
+                db.execute("INSERT INTO finalists VALUES(1,?,?,1)",(ident,body))
+                for phase in (0,1):
+                    db.execute("INSERT INTO reviews VALUES(1,?,?,'passed','{}')",(phase,ident))
+                    db.commit()
+                    s.transfer(root,ledger,213*m.DAY)
+                    self.assertFalse(candidates())
+                    if not phase:
+                        s.transfer(root,ledger,215*m.DAY)
+                        self.assertFalse(candidates())
+                with patch.object(s.time,"time",return_value=215*m.DAY):
+                    s.transfer(root,ledger,215*m.DAY)
+                    s.transfer(root,ledger,215*m.DAY)
+                self.assertEqual([tuple(r) for r in candidates()],[(215*m.DAY,"collecting")])
+
+    def test_busy_dashboard_reader(self):
+        from fxiii.status_file import publish_text
+        with TemporaryDirectory() as folder, patch("fxiii.status_file.time.sleep"):
+            target=Path(folder)/"status.json"
+            target.write_text("previous")
+            with patch.object(Path,"replace",side_effect=PermissionError) as locked:
+                self.assertFalse(publish_text(target,"unpublished"))
+                self.assertEqual(locked.call_count,5)
+                self.assertEqual(target.read_text(),"previous")
+            self.assertTrue(publish_text(target,"recovered"))
+            self.assertEqual(target.read_text(),"recovered")
+
     def test_screening_reproducible(self):
         rows=[event(100*m.DAY+i*3600) for i in range(10)]
         grid=s.axes([SOURCE])
