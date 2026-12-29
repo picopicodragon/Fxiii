@@ -224,25 +224,40 @@ def archive_snapshot(start,end,cutoff):
     return dict(start=start,end=end,cutoff=cutoff,events=rows,bars=market_rows)
 
 
-def reserve_month(period):
-    from datetime import datetime
-    if len(period)!=6 or not period.isascii() or not period.isdigit():
-        raise ValueError("month")
-    datetime.strptime(period,"%Y%m")
+def reserve_month(period,*,dataset=None,available=False):
+    from .history_periods import reserve,source_period,coverage
+    start,stop=mt4_bars.period_range(period)
+    if period<"201001":
+        raise ValueError("warmup_only")
+    symbols=t.PAIRS
+    if dataset:
+        archives=mt4_bars.manifest(dataset)["archives"]
+        symbols=tuple(s for s in symbols if coverage(archives[s],period,(start,stop)))
+        if not symbols or (not available and len(symbols)!=len(t.PAIRS)):
+            raise ValueError("incomplete_universe")
     with closing(readonly(t.ROOT/"history.sqlite3")) as db:
-        keys=dict(db.execute("SELECT symbol,digest FROM archive WHERE kind='M1' AND period=? AND state='checked'",(period,)))
-    if not set(t.PAIRS)<=keys.keys():
-        raise ValueError("incomplete")
-    parent=t.ROOT/"strategy-lab"
-    parent.mkdir(exist_ok=True)
-    with closing(sqlite3.connect(parent/"registry.sqlite3")) as db,db:
-        db.execute("CREATE TABLE IF NOT EXISTS seen(month TEXT PRIMARY KEY, role TEXT, run TEXT)")
-        db.execute("BEGIN IMMEDIATE")
-        old=db.execute("SELECT role FROM seen WHERE month=?",(period,)).fetchone()
-        if old and old[0]!="study":
-            raise ValueError("reserved")
-        db.execute("INSERT OR IGNORE INTO seen VALUES(?,'study','coverage')",(period,))
-    return dict(period=period,keys=keys)
+        if dataset:
+            keys={}
+            for symbol in symbols:
+                a=archives[symbol]
+                label=source_period(a,period)
+                key=next(h for p,h,_ in a if p==label)
+                if not db.execute("SELECT 1 FROM archive WHERE symbol=? AND period=? AND digest=? AND kind='M1' AND state='checked'",
+                                  (symbol,label,key)).fetchone():
+                    raise ValueError("unmatched_archive")
+                keys[symbol]=key
+            source=source_period(archives[symbols[0]],period)
+            if any(source_period(archives[s],period)!=source for s in symbols):
+                raise ValueError("mixed_granularity")
+        else:
+            source,keys=t.resolve(db,period,symbols)
+    reserve(t.ROOT,period,"coverage",warmup=bool(dataset))
+    result=dict(period=period,keys=keys)
+    if source!=period:
+        result["archive_period"]=source
+    if len(symbols)!=len(t.PAIRS):
+        result["symbols"]=list(symbols)
+    return result
 
 
 def freeze(kind,source,grid):
@@ -279,13 +294,13 @@ def inputs(name):
     src=plan["source"]
     frames=[]
     if plan["kind"]=="mt4":
-        return prepared(mt4_bars.month_frames(src["dataset"],src["period"],src.get("volume"),src.get("volume_scope","exact"))),[]
+        return prepared(mt4_bars.month_frames(src["dataset"],src["period"],src.get("volume"),src.get("volume_scope","exact"),src.get("symbols"))),[]
     if plan["kind"]=="mesh":
         pairs=((src["start"]+i*3600,a,b) for i,(a,b) in enumerate(zip(src["bars"],src["bars"][1:])))
     else:
         def hours():
             last=None
-            for at,rows in t.hourly(src["keys"],src["period"],t.PAIRS):
+            for at,rows in t.hourly(src["keys"],src["period"],t.PAIRS,src.get("archive_period")):
                 if last and at-last[0]==3600:
                     yield at,last[1],rows
                 last=at,rows
@@ -364,7 +379,7 @@ def inherit(name,run):
     data=json.loads(path.read_text(encoding="utf-8"))
     old=data["plan"]
     period=plan["source"]["period"]
-    if (old["version"] not in ("0.5.1","0.5.2") or old["execution"] is not False
+    if (old["version"] not in ("0.5.1","0.5.2","0.5.6") or old["execution"] is not False
             or sha256(lab.encode(old).encode()).hexdigest()[:16]!=run
             or old["periods"][0]!=period or old["fee_bp"]!=lab.FEE
             or data["inputs"][period]["keys"]!=plan["source"]["keys"]
@@ -386,12 +401,16 @@ def main():
     cli=argparse.ArgumentParser()
     cmd=cli.add_subparsers(dest="action",required=True)
     cmd.add_parser("inventory")
+    ranges=cmd.add_parser("periods")
+    ranges.add_argument("first")
+    ranges.add_argument("last")
     prior=cmd.add_parser("inherit")
     prior.add_argument("name")
     prior.add_argument("run")
     cmd.add_parser("m1").add_argument("period")
     bars=cmd.add_parser("mt4")
     bars.add_argument("period")
+    bars.add_argument("--available",action="store_true")
     bars.add_argument("--volume",nargs="?",const="exact",choices=("exact","interval"))
     mesh=cmd.add_parser("mesh")
     for k in ("start","end","cutoff"):
@@ -414,6 +433,9 @@ def main():
         path.write_text(raw,encoding="utf-8")
         print(path)
         print({k:v for k,v in report.items() if isinstance(v,int)})
+    elif args.action=="periods":
+        from .history_periods import inventory as history_inventory
+        print(core.encode(history_inventory(args.first,args.last)))
     elif args.action=="inherit":
         print(core.encode(inherit(args.name,args.run)))
     elif args.action=="mesh":
@@ -423,10 +445,7 @@ def main():
         key=mt4_bars.current()
         start,stop=mt4_bars.period_range(args.period)
         mt4_bars.guard_window(key,start,stop)
-        src=reserve_month(args.period)
-        archives=mt4_bars.manifest(key)["archives"]
-        if any(dict((p,h) for p,h,n in archives[s]).get(args.period)!=h for s,h in src["keys"].items()):
-            raise ValueError("unmatched_archive")
+        src=reserve_month(args.period,dataset=key,available=args.available)
         grid=dict(M1,frames=("aligned","control"))
         if args.volume:
             from . import history_volume
