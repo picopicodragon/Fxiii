@@ -14,6 +14,7 @@ from .contracts import ModelSettings, require
 from .journal import canonical
 from .market_feed import default_root
 from .runtime import Runtime
+from .mesh import search
 from .web import make_server, runtime_home
 
 
@@ -143,6 +144,7 @@ def main():
                 failures += 1
                 row = {"error": type(exc).__name__, "execution": False}
             roles = {}
+            row["mesh_search"]=search.schedule(runtime)
             if provider:
                 row["discovery"] = discovery.schedule(runtime)
                 try:

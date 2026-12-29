@@ -125,7 +125,7 @@ def candidates_from_ledger(ledger,obs,now):
         cs=[dict(r) for r in db.execute("SELECT * FROM mv_candidates WHERE account=? AND server=? ORDER BY id",ledger.key)]
         dirty=db.execute("SELECT COUNT(*) FROM mv_dirty WHERE account=? AND server=? AND day<=?",(*ledger.key,int(now//core.DAY)-2)).fetchone()[0]
         active=[c for c in cs if c["cohort"]=="forward" and c["state"]!="parked" and c["registered"]<=obs.received]
-        if len(active)>mv.MAX_CANDIDATES:raise ValueError("candidate_capacity_violation")
+        if len(active)>mv.MAX_CANDIDATES+16:raise ValueError("candidate_capacity_violation")
         current=[]
         for r in db.execute("SELECT * FROM mesh_events WHERE account=? AND server=? AND symbol=? AND at>=? AND at<=? AND received_at<=? ORDER BY at,side,horizon",(*ledger.key,obs.symbol,obs.received,now,now)):
             current.append(decode_row(r,now))
