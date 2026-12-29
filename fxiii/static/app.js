@@ -63,6 +63,17 @@ function renderDiscovery(d){
 }
 function renderSkips(){
  const live=state.forward;
+ const scan=live?.mesh_search;
+ const phases={waiting:"経路の蓄積待ち",error:"探索停止",search:"広域探索中",tracking:"前向き検証待ち・集計中"};
+ $("search-counts").textContent=scan ? [phases[scan.state], "探索 "+number(scan.screened),
+   "約定あり・被覆条件通過 "+number(scan.usable),"再評価 "+number(scan.replayed),
+   "観測結果別 "+number(scan.distinct),"固定登録 "+number(scan.locked)].join(" ／ ") : "更新待ち";
+ const verdicts={passed:"通過",insufficient_power:"検定に必要な日数不足",not_confirmed:"未確認"};
+ $("search-checks").textContent=scan?.start ? "登録群 "+scan.run+" ／ 検証開始 "+new Date(scan.start*86400000).toISOString().slice(0,10)+
+   " UTC ／ 56日間を2回 ／ 各期間の符号検定に最低 "+scan.required+" 観測日。 "+
+   scan.checks.map(c=>"第"+c.run+"群・期間"+(c.phase+1)+" "+verdicts[c.verdict]+" "+c.n+"件").join(" ／ ") : "";
+ table($("search-top"),["売買原理","対象","環境","見送り","入口","保有","出口","配分","併用","スコア"],
+   (scan?.top||[]).map(({config:c,score})=>[c.direction,c.symbol,c.regime,c.veto,c.entry,c.hold,c.exit,c.risk,c.portfolio,number(score)]));
  const study=live && Date.now()/1000-live.at<90 ? live.abstention : null;
  const volume=live && Date.now()/1000-live.at<90 ? live.tick_volume : null;
  const pairs=volume?.eligible||[];
