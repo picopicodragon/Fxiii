@@ -7,12 +7,8 @@ import argparse
 import json
 import sqlite3
 
-from .history import ROOT, PAIRS, load, replay, candles, us_dst_bounds
-
-
-def broker_time(t):
-    a,z=us_dst_bounds(datetime.fromtimestamp(t,timezone.utc).year)
-    return t+(10800 if a<=t<z else 7200)
+from .history import ROOT, PAIRS, load, replay, candles
+from .mt4_bars import broker_time, tick_clock, VERSION
 
 
 def opportunities(ticks,broker):
@@ -56,8 +52,8 @@ def run(root,symbol,period):
                        (symbol,period)).fetchone()[0]
         broker={t:(o,c) for t,o,c in db.execute(
             "SELECT t,o,c FROM broker WHERE symbol=? AND minutes=15 AND conflict=0",(symbol,))}
-    rows=list(opportunities(ticks,broker))
-    return dict(symbol=symbol,period=period,source_sha256=key,rows=rows,execution=False,
+    rows=list(opportunities(tick_clock(ticks),broker))
+    return dict(symbol=symbol,period=period,source_sha256=key,clock=VERSION,rows=rows,execution=False,
                 counts=dict(Counter(r["state"] for r in rows)),evidence_class="historical_only",
                 paired=sum(r.get("broker_agrees") is not None for r in rows))
 
@@ -68,6 +64,6 @@ if __name__=="__main__":
     p.add_argument("period")
     args=p.parse_args()
     report=run(ROOT,args.symbol,args.period)
-    path=ROOT/(report["source_sha256"]+".replay.local.json")
+    path=ROOT/(report["source_sha256"]+"."+VERSION+".replay.local.json")
     path.write_text(json.dumps(report,allow_nan=False),encoding="utf-8")
     print(report["counts"],report["paired"])

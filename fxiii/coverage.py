@@ -11,7 +11,7 @@ import sqlite3
 import time
 import zlib
 
-from . import strategy_lab as lab, registry, research_link
+from . import strategy_lab as lab, registry, research_link, mt4_bars
 from .mesh import core, search
 from .runtime import ANCHORS, VOLUME_ANCHORS, placement
 from .selection import decode_row
@@ -106,7 +106,8 @@ def prepared(frames):
 
 def choose(at,fs,c):
     signal,policy=c["signal"],c["policy"]
-    if c.get("session",-1) not in (-1,at//28800%3):
+    clock=mt4_bars.broker_time(at) if "frames" in c else at
+    if c.get("session",-1) not in (-1,clock//28800%3):
         return []
     choices=[]
     history={}
@@ -114,6 +115,8 @@ def choose(at,fs,c):
         if c.get("regime_filter","all") not in ("all",f["regime"]) or not f["fx"]:
             continue
         d=f[signal] if signal in ("wick","breakout","acceleration") else t.outlook(signal,f,f["learned"])
+        if "frames" in c and not mt4_bars.aligned(f.get("mt4"),d,c["frames"]):
+            continue
         if not d or policy=="aligned" and (f["relative"] is None or f["relative"]*d<=0):
             continue
         if policy in ("recent","regime"):
@@ -126,12 +129,13 @@ def choose(at,fs,c):
 
 def evaluate_m1(frames,c,orders):
     p=t.Portfolio()
-    label=c["signal"],c["policy"],c["regime"],c["session"],c["stop"]
+    label=c["signal"],c["policy"],c["regime"],c["session"],c["stop"],c.get("frames")
     if label not in orders:
         orders.clear()
         orders[label]=[choose(at,fs,dict(c,regime_filter=c["regime"])) for at,fs,_ in frames]
     for (at,fs,rows),order in zip(frames,orders[label],strict=True):
-        legs=p.reserve(at,order,c["mode"],lab.FEE)
+        clock=mt4_bars.broker_time(at) if "frames" in c else at
+        legs=p.reserve(clock,order,c["mode"],lab.FEE)
         outcomes={}
         for leg in legs:
             s,d,b=leg["symbol"],leg["direction"],leg["book"]
@@ -267,6 +271,8 @@ def inputs(name):
     plan=load_plan(name)
     src=plan["source"]
     frames=[]
+    if plan["kind"]=="mt4":
+        return prepared(mt4_bars.month_frames(src["dataset"],src["period"])),[]
     if plan["kind"]=="mesh":
         pairs=((src["start"]+i*3600,a,b) for i,(a,b) in enumerate(zip(src["bars"],src["bars"][1:])))
     else:
@@ -296,7 +302,7 @@ def chunk(job):
     results=[]
     for i in ids:
         c=config(grid,i)
-        row=evaluate_m1(frames,c,cache) if plan["kind"]=="m1" else recorded(c,frames,events,cache)
+        row=evaluate_m1(frames,c,cache) if plan["kind"] in ("m1","mt4") else recorded(c,frames,events,cache)
         results.append((i,row["status"],core.encode(row)))
     return results
 
@@ -377,6 +383,7 @@ def main():
     prior.add_argument("name")
     prior.add_argument("run")
     cmd.add_parser("m1").add_argument("period")
+    cmd.add_parser("mt4").add_argument("period")
     mesh=cmd.add_parser("mesh")
     for k in ("start","end","cutoff"):
         mesh.add_argument(k,type=int)
@@ -403,6 +410,15 @@ def main():
     elif args.action=="mesh":
         src=archive_snapshot(args.start,args.end,args.cutoff)
         print(freeze("mesh",src,dict(inventory(ROOT)["mesh"])))
+    elif args.action=="mt4":
+        key=mt4_bars.current()
+        start,stop=mt4_bars.period_range(args.period)
+        mt4_bars.guard_window(key,start,stop)
+        src=reserve_month(args.period)
+        archives=mt4_bars.manifest(key)["archives"]
+        if any(dict((p,h) for p,h,n in archives[s]).get(args.period)!=h for s,h in src["keys"].items()):
+            raise ValueError("unmatched_archive")
+        print(freeze("mt4",dict(src,dataset=key),dict(M1,frames=("aligned","control"))))
     elif args.action=="m1":
         print(freeze("m1",reserve_month(args.period),M1))
     elif args.action=="show":

@@ -302,7 +302,8 @@ def replay(ticks,at,horizon,side,atr):
 
 def compare(db,root,symbol,period):
     import statistics
-    # Server offset is an assumption. Compare matched closes, never splice feeds.
+    from .mt4_bars import broker_time,source_utc
+    # Correct the source label separately from the broker clock.
     broker=dict((t,(c,v)) for t,c,v in db.execute(
         "SELECT t,c,v FROM broker WHERE symbol=? AND minutes=15 AND conflict=0",(symbol,)))
     if not broker:
@@ -310,8 +311,7 @@ def compare(db,root,symbol,period):
     samples=[]
     for b in candles(load(db,root,symbol,"T",period,partial=True),15):
         t=b["t"]
-        a,z=us_dst_bounds(datetime.fromtimestamp(t,timezone.utc).year)
-        match=broker.get(t+(10800 if a<=t<z else 7200))
+        match=broker.get(broker_time(source_utc(t)))
         if match:
             samples.append((10000*abs(b["c"]/match[0]-1),match[1],b["v"]))
     corr=diff=None
