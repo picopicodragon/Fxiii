@@ -179,7 +179,37 @@ class Portfolio:
             lots=round(self.turnover,4),days=len(self.daily),total_net=None)
 
 
-def hourly(keys,period,symbols):
+def resolve(db,period,symbols=PAIRS):
+    """Pick one complete granularity for every symbol. Never mix revisions."""
+    if period[:4]<"2010" or len(period) not in (4,6) or not period.isascii() or not period.isdigit():
+        raise ValueError("period")
+    datetime.strptime(period,"%Y%m" if len(period)==6 else "%Y")
+    for source in dict.fromkeys((period,period[:4])):
+        keys=dict(db.execute("SELECT symbol,digest FROM archive WHERE kind='M1' AND period=? AND state='checked'",(source,)))
+        if all(keys.get(s) for s in symbols):
+            return source,{s:keys[s] for s in symbols}
+    raise ValueError("incomplete_month")
+
+
+def clip(rows,period):
+    # Legacy input labels are fixed EST. MT4 calendar slicing is separate.
+    if len(period)==4:
+        yield from rows
+        return
+    year,month=int(period[:4]),int(period[4:])
+    start=int(datetime(year,month,1,5,tzinfo=timezone.utc).timestamp())*1000
+    end=int(datetime(year+int(month==12),month%12+1,1,5,tzinfo=timezone.utc).timestamp())*1000
+    for r in rows:
+        if r[0]>=end:
+            break
+        if r[0]>=start:
+            yield r
+
+
+def hourly(keys,period,symbols,source=None):
+    source=source or period
+    if source not in (period,period[:4]):
+        raise ValueError("wrong_year")
     def stream(symbol):
         key=keys[symbol]
         if len(key)!=64 or any(c not in "0123456789abcdef" for c in key):
@@ -187,7 +217,7 @@ def hourly(keys,period,symbols):
         raw=(ROOT/(key+".zip")).read_bytes()
         if digest(raw)!=key:
             raise ValueError("checksum")
-        for r in records(raw,symbol,"M1",period):
+        for r in clip(records(raw,symbol,"M1",source,month=period if source!=period else None),period):
             yield r[0],symbol,r
     streams=[stream(s) for s in sorted(symbols)]
     for hour,items in groupby(heapq.merge(*streams),lambda r:r[0]//3600000):
@@ -272,12 +302,12 @@ def run(period):
         raise ValueError("period")
     start=int(date.timestamp())+18000+7*86400
     with closing(sqlite3.connect((ROOT/"history.sqlite3").as_uri()+"?mode=ro",uri=True)) as db:
-        keys=dict(db.execute("SELECT symbol,digest FROM archive WHERE kind='M1' AND period=? AND state='checked'",(period,)))
-        if not set(PAIRS)<=keys.keys():
-            raise ValueError("incomplete_universe")
+        source,keys=resolve(db,period)
+    from .history_periods import reserve
+    reserve(ROOT,period,"three_layer")
     # Release the archive reader before opening any compressed data.
-    report=simulate(hourly(keys,period,PAIRS),start)
-    report.update(period=period,digests=keys,finished=time.time(),version="0.5.0")
+    report=simulate(hourly(keys,period,PAIRS,source),start)
+    report.update(period=period,archive_period=source,digests=keys,finished=time.time(),version="0.5.6")
     payload=json.dumps(report,allow_nan=False,sort_keys=True)
     if not publish_text(ROOT/("three-layer-"+period+".local.json"),payload):
         raise OSError("report_locked")

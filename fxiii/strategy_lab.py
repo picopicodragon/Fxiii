@@ -182,16 +182,14 @@ def months(periods):
     return list(periods)
 
 
-def read_month(period):
+def read_month(period,pinned=None):
     with closing(sqlite3.connect((t.ROOT/"history.sqlite3").as_uri()+"?mode=ro",uri=True)) as db:
-        keys=dict(db.execute("SELECT symbol,digest FROM archive WHERE kind='M1' AND period=? AND state='checked'",(period,)))
-    if not set(t.PAIRS)<=keys.keys():
-        raise ValueError("incomplete_month")
+        source,keys=pinned or t.resolve(db,period)
     frames=[]
     prev=None
     coverage=Counter()
     gaps=0
-    for at,rows in t.hourly(keys,period,t.PAIRS):
+    for at,rows in t.hourly(keys,period,t.PAIRS,source):
         if prev and prev[0]+3600==at:
             features=t.factors(prev[1])
             for s,f in features.items():
@@ -203,7 +201,7 @@ def read_month(period):
         prev=at,rows
     if not set(t.PAIRS)<=coverage.keys():
         raise ValueError("empty_symbol")
-    return frames,dict(keys=keys,coverage=coverage,segments=gaps+1)
+    return frames,dict(archive_period=source,keys=keys,coverage=coverage,segments=gaps+1)
 
 
 def encode(value):
@@ -212,13 +210,10 @@ def encode(value):
 
 def run(periods,*,include_hypotheses=False,include_forward=False):
     train,*validation,final=months(periods)
-    if final=="202610" or (t.ROOT/("three-layer-"+final+".local.json")).exists():
+    if (t.ROOT/("three-layer-"+final[:4]+".local.json")).exists() or final=="202610" or (t.ROOT/("three-layer-"+final+".local.json")).exists():
         raise ValueError("previous_replay")
     with closing(sqlite3.connect((t.ROOT/"history.sqlite3").as_uri()+"?mode=ro",uri=True)) as db:
-        for p in periods:
-            present={row[0] for row in db.execute("SELECT symbol FROM archive WHERE kind='M1' AND period=? AND state='checked'",(p,))}
-            if not set(t.PAIRS)<=present:
-                raise ValueError("incomplete_month")
+        pinned={p:t.resolve(db,p) for p in periods}
     root=t.ROOT/"strategy-lab"
     root.mkdir(exist_ok=True)
     hypotheses=[]
@@ -230,7 +225,7 @@ def run(periods,*,include_hypotheses=False,include_forward=False):
             check(h)
     from . import research_link
     forward=research_link.hypotheses(t.ROOT.parent) if include_forward else []
-    plan=dict(forward=forward,periods=periods,seed=SEED,grid=GRID,hypotheses=hypotheses,version="0.5.2",
+    plan=dict(archives=pinned,forward=forward,periods=periods,seed=SEED,grid=GRID,hypotheses=hypotheses,version="0.5.6",
               fee_bp=FEE,baseline=BASE,dispatch=False,execution=False,total_net=None)
     ident=sha256(encode(plan).encode()).hexdigest()[:16]
     path=root/(ident+".local.json")
@@ -248,7 +243,7 @@ def run(periods,*,include_hypotheses=False,include_forward=False):
                 raise ValueError("reserved_month")
             db.execute("INSERT OR IGNORE INTO seen VALUES(?,?,?)",(p,"final" if p==final else "study",ident))
     save()
-    frames,report["inputs"][train]=read_month(train)
+    frames,report["inputs"][train]=read_month(train,pinned[train])
     trials=discover(frames,hypotheses+forward)
     del frames
     report["trials"]=list(trials.values())
@@ -262,7 +257,7 @@ def run(periods,*,include_hypotheses=False,include_forward=False):
     folds={x:[] for x in candidates}
     family=len(trials)+len(candidates)
     for p in validation:
-        frames,report["inputs"][p]=read_month(p)
+        frames,report["inputs"][p]=read_month(p,pinned[p])
         for x in candidates:
             folds[x].append(evaluate(frames,x))
         del frames
@@ -282,7 +277,7 @@ def run(periods,*,include_hypotheses=False,include_forward=False):
         return path
     report.update(status="frozen",chosen=chosen)
     save()
-    frames,report["inputs"][final]=read_month(final)
+    frames,report["inputs"][final]=read_month(final,pinned[final])
     result=evaluate(frames,chosen)
     control=evaluate(frames,BASE)
     report.update(final=result,control=control,status="holdout_inconclusive")

@@ -125,7 +125,8 @@ class SameHost(request.HTTPRedirectHandler):
 
 
 def fetch(symbol,kind,period):
-    if symbol not in PAIRS or kind not in ("T","M1") or not re.fullmatch(r"20[12]\d(0[1-9]|1[0-2])?",period):
+    warmup=kind=="M1" and period=="2009"
+    if symbol not in PAIRS or kind not in ("T","M1") or not (warmup or re.fullmatch(r"20[12]\d(0[1-9]|1[0-2])?",period)):
         raise ValueError("scope")
     mode="tick-data-quotes" if kind=="T" else "1-minute-bar-quotes"
     date=period[:4]+("/"+str(int(period[4:])) if len(period)==6 else "")
@@ -149,14 +150,17 @@ def fetch(symbol,kind,period):
         return raw
 
 
-def source_rows(raw,symbol,kind,period):
+def source_rows(raw,symbol,kind,period,month=None):
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         name=f"DAT_ASCII_{symbol}_{kind}_{period}.csv"
         if z.namelist().count(name)!=1 or z.getinfo(name).file_size>1024**3:
             raise ValueError("identity")
         with z.open(name) as f:
             day=None
+            prefix=month.encode() if month else None
             for line in f:
+                if prefix and not line.startswith(prefix):
+                    continue
                 stamp,*cols=line.strip().split(b"," if kind=="T" else b";")
                 if (len(stamp)!=(18 if kind=="T" else 15) or not stamp.startswith(period.encode())
                         or stamp[8]!=32 or not stamp[9:].isdigit()):
@@ -183,7 +187,7 @@ def source_rows(raw,symbol,kind,period):
                     yield t,o,hi,lo,c
 
 
-def records(raw,symbol,kind,period,quality=None):
+def records(raw,symbol,kind,period,quality=None,*,month=None):
     # Stable order for equal tick times. Reject ambiguous repeated M1 bars entirely.
     q=[]
     high=last=-1
@@ -200,7 +204,7 @@ def records(raw,symbol,kind,period,quality=None):
         stats[1]+=int(t==last)
         last=t
         return r
-    for i,row in enumerate(source_rows(raw,symbol,kind,period)):
+    for i,row in enumerate(source_rows(raw,symbol,kind,period,month)):
         t=row[0]
         if high-t>lag or len(q)>100000:
             raise ValueError("disorder")

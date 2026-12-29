@@ -95,8 +95,11 @@ def archive():
     for s,period,key,n in data:
         if s in result:
             result[s].append((period,key,n))
-    periods={tuple(p for p,_,_ in v) for v in result.values()}
-    if len(periods)!=1 or not next(iter(periods)):
+    # A completed yearly source supersedes its monthly pieces.
+    for s,rows in result.items():
+        years={p for p,_,_ in rows if len(p)==4}
+        result[s]=[r for r in rows if len(r[0])==4 or r[0][:4] not in years]
+    if not all(result.values()):
         raise ValueError("inconsistent_universe")
     return result
 
@@ -113,7 +116,7 @@ def stream(s,archives):
     last=None
     for period,key,n in archives:
         start,end=bounds(period)
-        if last is not None and last!=start:
+        if last is not None and last>start:
             raise ValueError("noncontiguous_archive")
         last=end
         if len(key)!=64 or any(c not in "0123456789abcdef" for c in key):
@@ -237,20 +240,26 @@ def period_range(period):
             int(datetime(y+int(m==12),m%12+1,1,tzinfo=timezone.utc).timestamp()))
 
 
-def month_frames(key,period,volume_key=None,scope="exact"):
+def month_frames(key,period,volume_key=None,scope="exact",symbols=None):
     from . import strategy_lab as lab
     meta=manifest(key)
     start,stop=period_range(period)
-    first=bounds(meta["archives"][PAIRS[0]][0][0])[0]
-    end=bounds(meta["archives"][PAIRS[0]][-1][0])[1]
-    if start<broker_time(first) or stop>broker_time(end):
-        raise ValueError("partial_server_month")
+    from .history_periods import segment
+    guard_window(key,start,stop)
+    symbols=PAIRS if symbols is None else tuple(symbols)
+    if not symbols or len(set(symbols))!=len(symbols) or not set(symbols)<=set(PAIRS):
+        raise ValueError("symbols")
     from . import history_volume as hv
     plan=hv.manifest(volume_key,key) if volume_key else None
     hours={}
     evidence={}
     activity={}
-    for symbol in PAIRS:
+    for symbol in symbols:
+        span=segment(meta["archives"][symbol],start,stop)
+        if not span:
+            raise ValueError("partial_server_month")
+        first,end=span
+        first=max(first,utc_time(start-22*7*DAY))
         with reader(key,symbol) as db:
             volume={}
             if plan and symbol in plan["files"]:
@@ -346,9 +355,8 @@ def aligned(view,d,mode):
 
 def guard_window(key,start,stop):
     meta=manifest(key)
-    archives=meta["archives"][PAIRS[0]]
-    lo,hi=bounds(archives[0][0])[0],bounds(archives[-1][0])[1]
-    if start<broker_time(lo) or stop>broker_time(hi):
+    from .history_periods import segment
+    if not any(segment(rows,start,stop) for rows in meta["archives"].values()):
         raise ValueError("partial_server_month")
     ledger=ROOT/"strategy-lab"/"registry.sqlite3"
     if ledger.exists():
