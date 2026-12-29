@@ -274,6 +274,8 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,s
             else:
                 payload={"policy":POLICY_VERSION,"instructions":INSTRUCTIONS,"observation":asdict(obs),"outlook":asdict(outlook),
                          "options":[asdict(o) for o in permitted],"mode":result["mode"],"as_of":now}
+                if research_context and research_context.get("portfolio_research"):
+                    payload["portfolio_research"]=research_context["portfolio_research"]
                 if strength:
                     review["currency_strength"]=payload["currency_strength"]=strength
                     payload["instructions"]+=" 通貨強弱は対象ペアを除外した差excluding_target_bpを優先し、欠測を中立扱いしない。"
