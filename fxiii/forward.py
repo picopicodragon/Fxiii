@@ -15,6 +15,7 @@ from .journal import canonical
 from .market_feed import default_root
 from .runtime import Runtime
 from .mesh import search
+from .status_file import publish_text
 from .web import make_server, runtime_home
 
 
@@ -134,6 +135,7 @@ def main():
         sampler.start()
         cycles = 0
         failures = 0
+        missed_updates = 0
         while not (root / "forward.stop").exists():
             started = time.monotonic()
             try:
@@ -161,9 +163,9 @@ def main():
                        sampling=getattr(runtime,"sampling",None),
                        ai_failure=next((r["failure"] for r in roles.values() if r["failure"]), None),
                        model=provider.settings.model if provider else None, dispatch=False)
-            temp = root / "forward.tmp"
-            temp.write_text(canonical(row), encoding="utf-8")
-            temp.replace(root / "forward-status.local.json")
+            row["missed_status_updates"]=missed_updates
+            if not publish_text(root/"forward-status.local.json",canonical(row)):
+                missed_updates+=1
             if failures >= 3:
                 raise RuntimeError("repeated_observation_failure")
             time.sleep(max(1, 15 - (time.monotonic() - started)))

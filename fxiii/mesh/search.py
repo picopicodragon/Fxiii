@@ -13,6 +13,7 @@ import time
 from . import core as m, validation as v
 from ..selection import decode_row, valid_source, global_qualified
 from ..research import ResearchLedger
+from ..status_file import publish_text
 
 DAY=m.DAY
 BROAD, DETAIL, LOCKED = 1_000_000, 10_000, 1000
@@ -265,9 +266,7 @@ def advance(db,source,run,start,now):
 
 
 def publish(root,**state):
-    tmp=root/"mesh-search.tmp"
-    tmp.write_text(m.encode(dict(state,at=time.time(),execution=False)),encoding="utf-8")
-    tmp.replace(root/"mesh-search.local.json")
+    publish_text(root/"mesh-search.local.json",m.encode(dict(state,at=time.time(),execution=False)))
 
 
 def work(root):
