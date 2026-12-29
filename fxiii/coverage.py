@@ -115,6 +115,10 @@ def choose(at,fs,c):
         if c.get("regime_filter","all") not in ("all",f["regime"]) or not f["fx"]:
             continue
         d=f[signal] if signal in ("wick","breakout","acceleration") else t.outlook(signal,f,f["learned"])
+        if "volume_tf" in c:
+            ratio=f.get("tick_ratios",{}).get(c["volume_tf"])
+            if ratio is None or (c["volume_filter"]=="above_median" and ratio<=1):
+                continue
         if "frames" in c and not mt4_bars.aligned(f.get("mt4"),d,c["frames"]):
             continue
         if not d or policy=="aligned" and (f["relative"] is None or f["relative"]*d<=0):
@@ -129,7 +133,7 @@ def choose(at,fs,c):
 
 def evaluate_m1(frames,c,orders):
     p=t.Portfolio()
-    label=c["signal"],c["policy"],c["regime"],c["session"],c["stop"],c.get("frames")
+    label=c["signal"],c["policy"],c["regime"],c["session"],c["stop"],c.get("frames"),c.get("volume_tf"),c.get("volume_filter")
     if label not in orders:
         orders.clear()
         orders[label]=[choose(at,fs,dict(c,regime_filter=c["regime"])) for at,fs,_ in frames]
@@ -144,6 +148,9 @@ def evaluate_m1(frames,c,orders):
                 delay=c["delay"]+5*int(b.startswith("wait")),loss=c["stop"],gain=c["target"],end=c["end"])
         p.settle(legs,outcomes,lab.FEE)
     result=p.report()
+    if "volume_tf" in c:
+        result["missing_volume_inputs"]=sum(c["volume_tf"] not in f.get("tick_ratios",{})
+            for _,fs,_ in frames for f in fs.values())
     if not p.counts["filled"] and c["policy"]!="pass":
         result["status"]="no_matching_evidence"
     else:
@@ -272,7 +279,7 @@ def inputs(name):
     src=plan["source"]
     frames=[]
     if plan["kind"]=="mt4":
-        return prepared(mt4_bars.month_frames(src["dataset"],src["period"])),[]
+        return prepared(mt4_bars.month_frames(src["dataset"],src["period"],src.get("volume"),src.get("volume_scope","exact"))),[]
     if plan["kind"]=="mesh":
         pairs=((src["start"]+i*3600,a,b) for i,(a,b) in enumerate(zip(src["bars"],src["bars"][1:])))
     else:
@@ -383,7 +390,9 @@ def main():
     prior.add_argument("name")
     prior.add_argument("run")
     cmd.add_parser("m1").add_argument("period")
-    cmd.add_parser("mt4").add_argument("period")
+    bars=cmd.add_parser("mt4")
+    bars.add_argument("period")
+    bars.add_argument("--volume",nargs="?",const="exact",choices=("exact","interval"))
     mesh=cmd.add_parser("mesh")
     for k in ("start","end","cutoff"):
         mesh.add_argument(k,type=int)
@@ -418,7 +427,13 @@ def main():
         archives=mt4_bars.manifest(key)["archives"]
         if any(dict((p,h) for p,h,n in archives[s]).get(args.period)!=h for s,h in src["keys"].items()):
             raise ValueError("unmatched_archive")
-        print(freeze("mt4",dict(src,dataset=key),dict(M1,frames=("aligned","control"))))
+        grid=dict(M1,frames=("aligned","control"))
+        if args.volume:
+            from . import history_volume
+            src["volume"]=history_volume.current(key)
+            src["volume_scope"]=args.volume
+            grid.update(volume_tf=tuple(mt4_bars.SECONDS),volume_filter=("control","above_median"))
+        print(freeze("mt4",dict(src,dataset=key),grid))
     elif args.action=="m1":
         print(freeze("m1",reserve_month(args.period),M1))
     elif args.action=="show":

@@ -194,7 +194,7 @@ def reader(key,symbol):
     return closing(sqlite3.connect((HOME/key/(symbol+".sqlite3")).as_uri()+"?mode=ro",uri=True))
 
 
-def asof(db,at,first,end,count=21):
+def asof(db,at,first,end,count=21,*,volume=None):
     """Server labels and UTC close times. No use of incomplete boundary buckets."""
     result={}
     for name,sec in SECONDS.items():
@@ -204,7 +204,7 @@ def asof(db,at,first,end,count=21):
                 (broker_time(first),latest,min(at,end),count)).fetchall()
         if len(stored)<count:
             continue
-        bars=[dict(t=t,closed=closed,o=o,h=h,l=l,c=c,n=n,v=None)
+        bars=[dict(t=t,closed=closed,o=o,h=h,l=l,c=c,n=n,v=volume.get(name,{}).get(t) if volume else None)
               for t,closed,o,h,l,c,n in reversed(stored)]
         last=bars[-1]
         result[name]=dict(origin=last["closed"],offset_seconds=last["t"]+sec-last["closed"],
@@ -237,7 +237,7 @@ def period_range(period):
             int(datetime(y+int(m==12),m%12+1,1,tzinfo=timezone.utc).timestamp()))
 
 
-def month_frames(key,period):
+def month_frames(key,period,volume_key=None,scope="exact"):
     from . import strategy_lab as lab
     meta=manifest(key)
     start,stop=period_range(period)
@@ -245,10 +245,18 @@ def month_frames(key,period):
     end=bounds(meta["archives"][PAIRS[0]][-1][0])[1]
     if start<broker_time(first) or stop>broker_time(end):
         raise ValueError("partial_server_month")
+    from . import history_volume as hv
+    plan=hv.manifest(volume_key,key) if volume_key else None
     hours={}
     evidence={}
+    activity={}
     for symbol in PAIRS:
         with reader(key,symbol) as db:
+            volume={}
+            if plan and symbol in plan["files"]:
+                hv.attach(db,plan,symbol)
+                for tf,sec in SECONDS.items():
+                    volume[tf]=hv.values(db,tf,start-32*sec-4*DAY,stop,scope)
             for t,closed,o,h,l,c in db.execute(
                     "SELECT t,closed,o,h,l,c FROM M1 WHERE t>=? AND t<? ORDER BY t",(start-3600,stop)):
                 at=closed-60
@@ -256,7 +264,10 @@ def month_frames(key,period):
             for at in range(utc_time(start),utc_time(stop),3600):
                 if symbol not in hours.get(at-3600,{}):
                     continue
-                view=context(asof(db,at,first,end))
+                closed_frames=asof(db,at,first,end,volume=volume)
+                view=context(closed_frames)
+                if view and volume:
+                    activity[at,symbol]=hv.ratios(closed_frames)
                 if view:
                     evidence.setdefault(at,{})[symbol]=view
     frames=[]
@@ -266,6 +277,8 @@ def month_frames(key,period):
         for s,f in fs.items():
             lab.signals(before[s],f)
             f["mt4"]=views[s]
+            if plan:
+                f["tick_ratios"]=activity.get((at,s),{})
         if fs:
             frames.append((at,fs,hours.get(at,{})))
     if not frames:
