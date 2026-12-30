@@ -33,7 +33,9 @@ def one(item):
             return "network_or_io",60
         if state in ("invalid","unlisted"):
             with db:
-                db.execute("INSERT OR IGNORE INTO archive VALUES(?,'T',?,?,NULL,0,NULL,NULL,NULL,NULL,?)",
+                db.execute("""INSERT INTO archive VALUES(?,'T',?,?,NULL,0,NULL,NULL,NULL,NULL,?)
+                           ON CONFLICT(symbol,kind,period) DO UPDATE SET retry=MAX(archive.retry,excluded.retry)
+                           WHERE archive.state IN ('invalid','unlisted')""",
                            (s,p,state,time.time()+86400))
         else:
             row=db.execute("SELECT symbol,period,state,digest,n FROM archive WHERE symbol=? AND period=?",(s,p)).fetchone()
@@ -51,12 +53,104 @@ def publish(db):
             n=excluded.n,first=excluded.first,last=excluded.last,gaps=excluded.gaps,
             max_gap=excluded.max_gap,retry=excluded.retry
             WHERE archive.state!='checked' AND excluded.state='checked'""")
+        db.execute("""UPDATE main.archive AS a SET retry=s.retry FROM stage.archive AS s
+            WHERE a.kind='T' AND s.kind='T' AND a.symbol=s.symbol AND a.period=s.period
+              AND a.state IN ('invalid','unlisted') AND s.state IN ('invalid','unlisted')
+              AND s.retry>a.retry""")
 
 
 def jobs(first,last):
     for p in reversed(range_of(first,last)):
         for s in h.PAIRS:
             yield s,p
+
+
+PAIR_WAIT = 180
+NETWORK_WAIT = 300
+WORKERS = 3
+INTERVAL = 5
+
+
+def remember_wait(db, name, state, deadline):
+    # Concurrent completions must not shorten a longer server-requested pause.
+    with db:
+        db.execute("""INSERT INTO health VALUES(?,?,?,?)
+            ON CONFLICT(name) DO UPDATE SET state=excluded.state,
+            updated=excluded.updated,retry=excluded.retry WHERE excluded.retry>health.retry""",
+            (name,state,time.time(),deadline))
+
+
+def retry_at(db, name):
+    row=db.execute("SELECT retry FROM health WHERE name=?",(name,)).fetchone()
+    return row[0] if row else 0
+
+
+class Schedule:
+    def __init__(self,db,items):
+        self.db=db
+        self.queue=list(items)
+        self.errors={}
+        self.until={s:retry_at(db,"tick-pair-"+s) for s in {pair for pair,_ in self.queue}}
+        self.blocked=False
+
+    def finish(self,s,state,delay):
+        if state in ("invalid","unlisted"):
+            self.errors[s]=self.errors.get(s,0)+1
+            if self.errors[s]>=3:
+                self.errors[s]=0
+                self.until[s]=time.time()+PAIR_WAIT
+                remember_wait(self.db,"tick-pair-"+s,"quality",self.until[s])
+                print(s,"hold_seconds",PAIR_WAIT,flush=True)
+        elif state in ("checked","partial"):
+            self.errors[s]=0
+        else:
+            self.blocked |= state in ("http_401","http_403")
+            remember_wait(self.db,"histdata",state,time.time()+max(delay,NETWORK_WAIT))
+
+    def take(self,active):
+        now=time.time()
+        if self.blocked or retry_at(self.db,"histdata")>now:
+            return None
+        # Keep deferred months in their original order. At most one request per
+        # pair in flight, so a third failure cannot race another month of it.
+        for i,(s,_) in enumerate(self.queue):
+            if s not in active and self.until[s]<=now:
+                return self.queue.pop(i)
+        return None
+
+
+def collect(db,pool,items):
+    done=set(db.execute("""SELECT symbol,period FROM main.archive
+        WHERE kind='T' AND (state='checked' OR retry>?)""",(time.time(),)))
+    schedule=Schedule(db,(job for job in items if job not in done))
+    pending={}
+    count=0
+    stopping=False
+    while pending or schedule.queue:
+        for f in list(pending):
+            if f.done():
+                s,p=pending.pop(f)
+                state,delay=f.result()
+                print(s,p,state,flush=True)
+                schedule.finish(s,state,delay)
+                count+=1
+                if count%400==0:
+                    publish(db)
+        stopping = stopping or schedule.blocked or (h.ROOT/"stop").exists() or (
+            h.ROOT/"tick-stop").exists() or shutil.disk_usage(h.ROOT).free<150*1024**3
+        if stopping or not schedule.queue or len(pending)>=WORKERS:
+            if not pending:
+                break
+            wait(pending,timeout=INTERVAL,return_when=FIRST_COMPLETED)
+            continue
+        job=schedule.take({s for s,_ in pending.values()})
+        if job is not None:
+            if db.execute("""SELECT 1 FROM main.archive WHERE symbol=? AND kind='T'
+                    AND period=? AND (state='checked' OR retry>?)""",(*job,time.time())).fetchone():
+                continue
+            pending[pool.submit(one,job)]=job
+        # Poll stop files even during server backoff or when all pairs are held.
+        time.sleep(INTERVAL)
 
 
 def run(first,last):
@@ -67,41 +161,11 @@ def run(first,last):
             stage.executescript(h.SCHEMA)
         db.execute("ATTACH DATABASE ? AS stage",(str(path),))
         publish(db)
-        pending={}
-        count=errors=0
-        with ProcessPoolExecutor(max_workers=3) as pool:
-            for job in jobs(first,last):
-                if db.execute("SELECT 1 FROM archive WHERE symbol=? AND kind='T' AND period=? AND (state='checked' OR retry>?)",(*job,time.time())).fetchone():
-                    continue
-                while len(pending)>=3:
-                    for f in wait(pending,return_when=FIRST_COMPLETED).done:
-                        s,p=pending.pop(f)
-                        state,delay=f.result()
-                        print(s,p,state,flush=True)
-                        errors=errors+1 if state not in ("checked","partial") else 0
-                        count+=1
-                        if count%400==0:
-                            publish(db)
-                        if state in ("http_401","http_403"):
-                            publish(db)
-                            return
-                        if delay or errors>=3:
-                            time.sleep(max(delay,900 if errors>=3 else 0))
-                            errors=0
-                if (h.ROOT/"stop").exists() or (h.ROOT/"tick-stop").exists() or shutil.disk_usage(h.ROOT).free<150*1024**3:
-                    break
-                retry=db.execute("SELECT retry FROM health WHERE name='histdata' AND state LIKE 'http_%'").fetchone()
-                if retry and retry[0]>time.time():
-                    time.sleep(retry[0]-time.time()+1)
-                    if (h.ROOT/"stop").exists() or (h.ROOT/"tick-stop").exists():
-                        break
-                if db.execute("SELECT 1 FROM main.archive WHERE symbol=? AND kind='T' AND period=? AND state='checked'",job).fetchone():
-                    continue
-                pending[pool.submit(one,job)]=job
-                time.sleep(5)
-            for f,job in pending.items():
-                print(*job,f.result()[0],flush=True)
-        publish(db)
+        try:
+            with ProcessPoolExecutor(max_workers=WORKERS) as pool:
+                collect(db,pool,jobs(first,last))
+        finally:
+            publish(db)
 
 
 if __name__=="__main__":
