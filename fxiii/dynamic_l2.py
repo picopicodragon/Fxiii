@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 import time
 from contextlib import ExitStack
-from . import meta_policy, meta_engine, meta_models
+from . import meta_policy, meta_engine, meta_models, meta_design, policy_search
 
 from . import coverage as c, codex_research as book, fast_price, history_periods
 from . import mt4_bars as mt, switching as sw
@@ -24,7 +24,7 @@ def encode(x):
 
 def fingerprint():
     from . import history_volume, market_feed, meta_review
-    modules=(meta_review,meta_policy,meta_engine,meta_models,sw,sw.op,c,c.t,c.lab,c.t.cap,mt,fast_price,history_volume,market_feed,history_periods)
+    modules=(meta_design,policy_search,meta_review,meta_policy,meta_engine,meta_models,sw,sw.op,c,c.t,c.lab,c.t.cap,mt,fast_price,history_volume,market_feed,history_periods)
     return sha256(Path(__file__).read_bytes()+b"".join(
         Path(m.__file__).read_bytes() for m in modules)).hexdigest()
 
@@ -113,13 +113,23 @@ def check(spec,notes):
     return panel
 
 
+def management(spec,panel,home):
+    cfg=meta_policy.options(spec["meta"],panel)
+    if cfg["discovery"] is not None:
+        if not cfg["tune"] or cfg["forward_after"] is not None:
+            raise ValueError("offline_tuned_design_only")
+        notes=book.notebook(home/"codex")
+        cfg["imported"]=policy_search.restore(home/"codex",spec,notes)
+    return cfg
+
+
 def seal(spec,home):
     panel=check(spec,book.notebook(home/"codex"))
     locked=dict(version=VERSION,spec=spec,code=fingerprint(),
                 policies=sw.POLICIES,fee=sw.FEE,limits=c.t.cap.LIMITS,
                 initial=c.t.INITIAL,candidates=list(panel.items()),execution=False)
     if "meta" in spec:
-        cfg=meta_policy.options(spec["meta"],panel)
+        cfg=management(spec,panel,home)
         if cfg["tune"] is not None and (cfg["tune"] not in spec["plans"] or
                 not min(spec["plans"])<cfg["tune"]<spec["validation"]):
             raise ValueError("meta_tune_month")
@@ -168,7 +178,7 @@ def run(key,home):
                 return stack.enter_context(gzip.GzipFile(filename=str(path),mode="wb",compresslevel=3,mtime=0))
             stream=archive(trace)
             if "meta" in spec:
-                cfg=meta_policy.options(spec["meta"],panel)
+                cfg=management(spec,panel,home)
                 if cfg!=plan.get("meta") or encode(meta_policy.policies(cfg))!=encode(plan["management"]):
                     raise ValueError("changed_management")
                 study=engine.meta=meta_engine.Study(cfg,panel,spec["seed"],sw.FEE)

@@ -7,7 +7,7 @@ from statistics import fmean
 from . import meta_models as m, three_layer as t
 
 METHODS=("combined","manual","mined","rolling","ewma","cusum","bayes","hmm","three_losses",
-         "pool","bandit","q","blend")
+         "pool","bandit","q","blend","adaptive")
 TREES=("lightgbm","catboost","label","rank")
 STATES=("research","waiting","trial","normal","alert","stopped","review")
 DAYS=(5,10,20,60,90)
@@ -20,7 +20,7 @@ GRID_SIZE=len(DAYS)*len(MINIMUM)*len(PAUSE)*len(SIZES)*len(MARGINS)
 
 def options(raw,panel):
     defaults=dict(depth=2,sample_hours=512,minimum=10,trees=False,grid=10,offset=0,
-                  switch_bp=.2,slippage_bp=.1,latency=1,embargo=1,rules=[],forward_after=None,tune=None)
+                  switch_bp=.2,slippage_bp=.1,latency=1,embargo=1,rules=[],forward_after=None,tune=None,discovery=None)
     if not isinstance(raw,dict) or set(raw)-defaults.keys():
         raise ValueError("meta_options")
     cfg={**defaults,**raw}
@@ -54,6 +54,8 @@ def options(raw,panel):
 def policies(cfg):
     base=(20,cfg["minimum"],24,1.,.1)
     plans={k:(k,*base) for k in METHODS+(TREES if cfg["trees"] else ())}
+    if "imported" in cfg:
+        plans["discovered"]=("discovered",*base)
     grid=list(product(DAYS,MINIMUM,PAUSE,SIZES,MARGINS))
     for j in range(cfg["offset"],cfg["offset"]+cfg["grid"]):
         # Coprime stride: prefixes span different axes and shards never repeat.
@@ -156,8 +158,22 @@ class Policy:
         self.months=Counter()
         self.windows=defaultdict(Counter)
         self.cases=defaultdict(list)
+        self.selector=None
 
-    def choose(self,at,inputs):
+    def choose(self,at,inputs,views=None):
+        if self.selector is not None:
+            pick,rows=self.selector.choose(at,views,self.last)
+            for i,row in rows.items():
+                old,state=row["previous"],row["state"]
+                self.times[state]+=1
+                if state!=old:
+                    self.transitions[old+"->"+state]+=1
+                    if state=="stopped":
+                        self.stops.setdefault(i,at)
+                    if state=="trial" and i in self.stops:
+                        self.life[i]["restarts"]+=1
+                        self.life[i]["restart_hours"]+=(at-self.stops.pop(i))/3600
+            return pick,rows
         ranks={}
         decision={}
         for i,signal in inputs.items():
@@ -314,7 +330,8 @@ class Policy:
             avg=fmean(daily)
             error=sqrt(sum((x-avg)**2 for x in daily)/(len(daily)*(len(daily)-1)))
             lower=fmean(daily)-sqrt(2*log(40*tests))*error
-        return dict(p.report(),lower_daily=lower,months=self.months,segments=dict(self.windows),diagnostics=a,
+        return dict(p.report(),selection=dict(self.selector.stats) if self.selector else None,
+                    lower_daily=lower,months=self.months,segments=dict(self.windows),diagnostics=a,
                     transitions=self.transitions,states=self.times,completed_lifetimes=dict(self.life),
                     without_best_day=gain-max(daily,default=0.),
                     without_currency={cur:round(gain-v,6) for cur,v in self.currency.items()},
