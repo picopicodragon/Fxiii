@@ -28,7 +28,7 @@ def edge_reason(position, detail, at, mid, net, peak, base):
     risk = position["risk"]
     if net <= -risk:
         return "stop"
-    if at >= position["deadline"]:
+    if position["deadline"] is not None and at >= position["deadline"]:
         return "time"
     arm = position["arm"]
     trail = peak >= risk and peak - net >= risk / 2

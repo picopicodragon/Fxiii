@@ -107,9 +107,9 @@ class Management(TestCase):
                       ids=[FIRST,SECOND],fixed=FIRST,seed=8,hypothesis=h)
             for bad in (dict(tune="202203"),dict(forward_after=3600),dict(grid=-1)):
                 with self.assertRaises(ValueError):
-                    d.seal(dict(spec,meta=bad),home)
+                    d.seal_legacy(dict(spec,meta=bad),home)
             cfg=dict(minimum=5,tune="202202",rules=[dict(id=FIRST,when=dict(regime=1),action="use")])
-            key=d.seal(dict(spec,meta=cfg),home)
+            key=d.seal_legacy(dict(spec,meta=cfg),home)
             out=d.run(key,home)
             result=book.packet(home/"codex",dynamic=out)["dynamic"]
             self.assertFalse(result["meta_review"]["execution"])
@@ -125,7 +125,7 @@ class Management(TestCase):
             self.assertTrue(mined["used_period"])
             self.assertFalse(mined["independent"])
             self.assertEqual(mined["observed"][FIRST],14)
-            shard=d.run(d.seal(dict(spec,meta=dict(cfg,offset=10)),home),home)
+            shard=d.run(d.seal_legacy(dict(spec,meta=dict(cfg,offset=10)),home),home)
             merged=meta_review.combine([out,shard])
             self.assertEqual(merged["grid"],20)
             self.assertFalse(merged["complete"])

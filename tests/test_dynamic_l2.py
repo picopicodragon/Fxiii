@@ -218,15 +218,15 @@ class DynamicTests(TestCase):
                             dict(ids=[FIRST,FIRST]),dict(plans={"202201":"202201","202203":"202203"}),
                             dict(sample=513),dict(execution=True)):
                 with self.assertRaises(ValueError):
-                    d.seal(dict(spec,**changes),root)
+                    d.seal_legacy(dict(spec,**changes),root)
             panel=d.check(dict(spec,horizons=True),book.notebook(root/"codex"))
             self.assertTrue(set(spec["ids"])<=set(panel))
             self.assertTrue({(1.5,20),(3,30),(5,50)}<={(x["target"],x["end"]) for x in panel.values()})
             with self.assertRaises(ValueError):
                 d.check(dict(spec,horizons="yes"),book.notebook(root/"codex"))
-            key=d.seal(spec,root)
-            self.assertEqual(key,d.seal(spec,root))
-            self.assertNotEqual(key,d.seal(dict(spec,sample=4),root))
+            key=d.seal_legacy(spec,root)
+            self.assertEqual(key,d.seal_legacy(spec,root))
+            self.assertNotEqual(key,d.seal_legacy(dict(spec,sample=4),root))
             reader.assert_not_called()
             folder=d.run(key,root)
             self.assertEqual(reader.call_count,3)

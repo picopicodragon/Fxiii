@@ -91,6 +91,12 @@ def dynamic_review(folder):
     settings=read(plan)
     if settings["spec"]["hypothesis"]!=summary["hypothesis"]:
         raise ValueError("different_hypothesis")
+    if summary.get("version")=="dynamic-3":
+        from . import continuous_replay
+        report=continuous_replay.review(summary,settings)
+        return dict(summary=summary,continuous=report,meta_review=None,
+                    sha256=digest_file(folder/"summary.json"),challenges=report["challenges"],
+                    candidates=settings["candidates"],execution=False)
     primary=summary["accounts"][summary["primary"]]
     challenges=[]
     if not primary["counts"].get("filled"):
