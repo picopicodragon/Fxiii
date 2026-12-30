@@ -225,7 +225,7 @@ def run(periods,*,include_hypotheses=False,include_forward=False):
             check(h)
     from . import research_link
     forward=research_link.hypotheses(t.ROOT.parent) if include_forward else []
-    plan=dict(archives=pinned,forward=forward,periods=periods,seed=SEED,grid=GRID,hypotheses=hypotheses,version="0.5.6",
+    plan=dict(archives=pinned,forward=forward,periods=periods,seed=SEED,grid=GRID,hypotheses=hypotheses,version="0.5.9",
               fee_bp=FEE,baseline=BASE,dispatch=False,execution=False,total_net=None)
     ident=sha256(encode(plan).encode()).hexdigest()[:16]
     path=root/(ident+".local.json")

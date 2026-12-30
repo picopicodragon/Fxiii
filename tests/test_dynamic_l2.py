@@ -131,13 +131,81 @@ class DynamicTests(TestCase):
                 self.assertEqual(len(seq),j+(12 if month=="202202" else 0))
                 self.assertEqual(fs["USDJPY"]["learned"],int(month=="202202"))
 
+    def test_same_decision_different_opportunity_costs(self):
+        outcomes=[]
+        for up in (True,False,None):
+            engine=replay()
+            engine.step(*frame(hour("202201")),"202201",False)
+            at,fs,rows=frame(hour("202201",24),up)
+            r=engine.step(at,fs,rows if up is not None else {},"202201",True)
+            self.assertEqual(r["selection"]["challenger"],FIRST)
+            self.assertEqual(r["probe"],SECOND)
+            self.assertIsNone(r["selection"]["ensemble"])
+            self.assertEqual(r["accounts"]["ensemble"]["net"],0.)
+            audit=engine.report()["opportunity"]
+            outcomes.append(audit["passes"]["insufficient_or_missing"])
+            self.assertEqual(sum(audit["probes"]["sparse"][k] for k in ("comparable","unresolved")),1)
+        self.assertEqual(outcomes[0]["robust_missed"],1)
+        self.assertGreater(outcomes[0]["missed_jpy"],0.)
+        self.assertEqual(outcomes[1]["avoided"],1)
+        self.assertGreater(outcomes[1]["avoided_jpy"],0.)
+        self.assertEqual(outcomes[2]["missing"],1)
+        self.assertEqual(outcomes[2]["unresolved"],1)
+        self.assertEqual(outcomes[2]["comparable"],0)
+
+    def test_unscored_probe_and_drawdown_refusal(self):
+        run=replay()
+        row=run.step(*frame(hour("202201")),"202201",True)
+        self.assertIsNotNone(row["probe"])
+        self.assertIsNone(row["selection"]["challenger"])
+        run.accounts["ensemble"].equity=900000
+        after=run.step(*frame(hour("202201",24)),"202201",True)
+        self.assertTrue(after["accounts"]["challenger"]["legs"])
+        self.assertFalse(after["alternatives"][FIRST]["allocated"])
+        data=run.report()["opportunity"]["passes"]["insufficient_or_missing"]
+        self.assertEqual(data["refused"],1)
+        self.assertEqual(data["no_challenger"],1)
+        self.assertEqual(data["comparable"],0)
+
+    def test_sparse_pre_entry_and_currency_concentration(self):
+        engine=trained()
+        at,fs,rows=frame(hour("202202"))
+        rows["USDJPY"]=rows["USDJPY"][1:]
+        r=engine.step(at,fs,rows,"202202",True)
+        self.assertEqual(r["reason"],"settled")
+        self.assertGreater(r["accounts"]["ensemble"]["net"],0.)
+        summary=engine.report()["opportunity"]["observed_only"]
+        self.assertEqual(summary["days"],1)
+        self.assertEqual(summary["without_best_day"],0.)
+        self.assertEqual(summary["without_currency"],{"JPY":0.,"USD":0.})
+
+    def test_better_alternative_during_trade_and_unresolved_path(self):
+        engine=trained()
+        at=hour("202202")
+        row=engine.step(*frame(at,False),"202202",True)
+        self.assertEqual(row["selection"]["ensemble"],FIRST)
+        self.assertGreater(row["alternatives"][SECOND]["stress"],0)
+        stats=engine.report()["opportunity"]
+        self.assertFalse(stats["passes"])
+        second=stats["candidates"][SECOND]
+        self.assertEqual(second["instead_both_better"],1)
+        self.assertAlmostEqual(second["instead_delta"],
+            row["alternatives"][SECOND]["net"]-row["accounts"]["ensemble"]["net"])
+        self.assertEqual(second["pass_comparable"],0)
+        self.assertEqual(stats["candidates"][FIRST]["settled"],1)
+        run=trained()
+        run.step(at,frame(at)[1],{},"202202",True)
+        unresolved=run.report()["opportunity"]["candidates"][SECOND]
+        self.assertEqual(unresolved["missing"],1)
+        self.assertEqual(unresolved["instead_comparable"],0)
+
     def test_seal_replay_and_codex(self):
         def plan(label):
             return dict(kind="mt4",source=dict(dataset="example",period=label),
                         axes=json.loads(d.encode(list(GRID.items()))),
                         limits=c.t.cap.LIMITS,cost=2.,execution=False)
         def frames(key,label,*unused):
-            return [frame(hour(label,j)) for j in range(24)]
+            return [frame(d.mt.utc_time(hour(label,j))) for j in range(24)]
         with tempfile.TemporaryDirectory() as tmp, patch.object(c,"load_plan",side_effect=plan), \
                 patch.object(d.mt,"guard_window"),patch.object(d.mt,"month_frames",side_effect=frames) as reader:
             root=Path(tmp)
@@ -151,6 +219,11 @@ class DynamicTests(TestCase):
                             dict(sample=513),dict(execution=True)):
                 with self.assertRaises(ValueError):
                     d.seal(dict(spec,**changes),root)
+            panel=d.check(dict(spec,horizons=True),book.notebook(root/"codex"))
+            self.assertTrue(set(spec["ids"])<=set(panel))
+            self.assertTrue({(1.5,20),(3,30),(5,50)}<={(x["target"],x["end"]) for x in panel.values()})
+            with self.assertRaises(ValueError):
+                d.check(dict(spec,horizons="yes"),book.notebook(root/"codex"))
             key=d.seal(spec,root)
             self.assertEqual(key,d.seal(spec,root))
             self.assertNotEqual(key,d.seal(dict(spec,sample=4),root))
@@ -159,6 +232,11 @@ class DynamicTests(TestCase):
             self.assertEqual(reader.call_count,3)
             packet=book.packet(root/"codex",dynamic=folder)
             result=packet["dynamic"]["summary"]
+            # Repeated hourly observations on only three days are too
+            # concentrated to authorize a primary selection.
+            self.assertEqual([r["id"] for r in packet["dynamic"]["overlooked"]],[FIRST])
+            self.assertEqual(result["opportunity"]["candidates"][str(FIRST)]["pass_both_better"],48)
+            self.assertIn("unselected_positive_fixed_control",packet["dynamic"]["challenges"])
             self.assertEqual(result["diagnostics"]["validation_hours"],48)
             self.assertEqual(result["hypothesis"],h)
             with gzip.open(folder/"decisions.jsonl.gz","rt") as f:

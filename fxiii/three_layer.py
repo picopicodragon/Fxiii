@@ -1,5 +1,7 @@
 """Chronological three-layer research on closed M1 bars. Paper JPY only."""
 import argparse
+from bisect import bisect_left
+from operator import itemgetter
 from collections import Counter, defaultdict, deque
 from contextlib import closing
 from datetime import datetime, timezone
@@ -70,13 +72,21 @@ def outlook(name,f,learned):
 
 
 def trade(rows,at,f,side,wait,*,delay=None,loss=2,gain=1.5,end=30):
-    # Orders are decided at the hour. First possible fill is one full minute later.
+    return path(rows,at,f,side,wait,delay=delay,loss=loss,gain=gain,end=end)[0]
+
+
+def path(rows,at,f,side,wait,*,delay=None,loss=2,gain=1.5,end=30):
+    """Sorted M1 rows may be sparse. Require only entry through actual exit."""
     offset=(6 if wait else 1) if delay is None else delay
+    if not 1<=offset<=end<60:
+        raise ValueError("outside_hour")
+    first=bisect_left(rows,(at+offset*60)*1000,key=itemgetter(0))
     entry=None
     for i in range(offset,end+1):
-        if i>=len(rows) or rows[i][0]!=(at+i*60)*1000:
-            return None
-        _,o,h,l,c=rows[i]
+        j=first+i-offset
+        if j>=len(rows) or rows[j][0]!=(at+i*60)*1000:
+            return None,("empty" if not rows else "entry" if entry is None else "exit")
+        _,o,h,l,c=rows[j]
         if entry is None:
             entry=o
         stop=entry-side*loss*f["atr"]
@@ -89,7 +99,7 @@ def trade(rows,at,f,side,wait,*,delay=None,loss=2,gain=1.5,end=30):
             close=target
             break
         close=c
-    return 10000*side*(close-entry)/f["price"]
+    return 10000*side*(close-entry)/f["price"],None
 
 
 def rank(policy,choices,history,at):
@@ -307,7 +317,7 @@ def run(period):
     reserve(ROOT,period,"three_layer")
     # Release the archive reader before opening any compressed data.
     report=simulate(hourly(keys,period,PAIRS,source),start)
-    report.update(period=period,archive_period=source,digests=keys,finished=time.time(),version="0.5.6")
+    report.update(period=period,archive_period=source,digests=keys,finished=time.time(),version="0.5.9")
     payload=json.dumps(report,allow_nan=False,sort_keys=True)
     if not publish_text(ROOT/("three-layer-"+period+".local.json"),payload):
         raise OSError("report_locked")

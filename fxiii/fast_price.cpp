@@ -1,4 +1,4 @@
-// Price-only offline replay. Binary protocol v1, little endian, IEEE doubles.
+// Price-only offline replay. Binary protocol v2, little endian, IEEE doubles.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -24,7 +24,9 @@ struct Path { double bp=0; int gap=0; };
 struct Quote {
     int a,b;
     double price,lot,stop,slow,atr;
+    uint64_t present=0;
     vector<Bar> bars;
+    bool has(int i) const {return (present>>i)&1;}
     // Cache only identical entry, side, stop, target and deadline on this hour.
     array<vector<Path>,12> cache;
     const Path* moves(int stop_index,int action) {
@@ -37,13 +39,13 @@ struct Quote {
             for (int target=0;target<3;target++) {
                 int deadline=0;
                 Path result;
-                if (offset>=int(bars.size())) result.gap=bars.empty()?1:2;
+                if (!has(offset)) result.gap=present?2:1;
                 else {
                     double entry=bars[offset].o;
                     double loss=entry-side*(stop_index+1)*atr;
                     double gain=entry+side*array<double,3>{1.5,3.,5.}[target]*atr;
                     for (int i=offset;i<=50;i++) {
-                        if (i>=int(bars.size())) {result.gap=3;break;}
+                        if (!has(i)) {result.gap=3;break;}
                         auto& r=bars[i];
                         double close=r.c;
                         bool done=true;
@@ -133,16 +135,17 @@ vector<Hour> hours(istream& in) {
             q.stop=read_value<double>(in); q.slow=read_value<double>(in);
             q.atr=read_value<double>(in);
             check(q.a<32 && q.b<32 && q.a!=q.b && q.lot>0 && q.stop>0 && q.price>0 && q.atr>0);
-            q.bars.resize(read_value<Byte>(in));
-            check(q.bars.size()<=51);
-            for (auto& bar:q.bars) bar=read_value<Bar>(in);
+            q.present=read_value<uint64_t>(in);
+            check(!(q.present>>60));
+            q.bars.resize(51);
+            for (int i=0;i<=50;i++) if (q.has(i)) q.bars[i]=read_value<Bar>(in);
         }
     }
     return data;
 }
 
 void solve(istream& in,ostream& out) {
-    check(read_value<uint32_t>(in)==0x46584731);
+    check(read_value<uint32_t>(in)==0x46584732);
     auto data=hours(in);
     vector<Result> results(total);
     vector<bool> assigned(total);

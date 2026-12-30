@@ -3,11 +3,11 @@ from collections import Counter, defaultdict, deque
 from math import sqrt
 import random
 
-from . import coverage as c, mt4_bars as mt
+from . import coverage as c, mt4_bars as mt, opportunity as op
 
 t=c.t
 FEE=c.lab.FEE
-POLICIES=("ensemble","recent","regime","context","learned","random","fixed","pass")
+POLICIES=("ensemble","legacy","challenger","recent","regime","context","learned","random","fixed","pass")
 LOOKBACK=90*86400
 WINDOW=72
 MINIMUM=12
@@ -114,14 +114,14 @@ class Learner:
         votes=[v for v in (recent,regime,model,learned) if v is not None]
         # Missing votes abstain. Two positive votes are required.
         blend=(sum(votes)/len(votes) if sum(v>0 for v in votes)>=2 else None)
-        return dict(recent=recent,regime=regime,context=model,learned=learned,ensemble=blend,features=features,
+        return dict(recent=recent,regime=regime,context=model,learned=learned,legacy=blend,features=features,
                     evidence=[(g.n,g.gaps) for g in groups],state=state)
 
 
 def decide(scores,fixed,seed,at):
     picks={"fixed":fixed if fixed in scores else None,"pass":None,
            "random":random.Random(f"{seed}/{at}").choice(sorted(scores)) if scores else None}
-    for name in ("recent","regime","context","learned","ensemble"):
+    for name in ("recent","regime","context","learned","legacy","challenger","ensemble"):
         eligible=[i for i,v in scores.items() if v[name] is not None and v[name]>0]
         picks[name]=min(eligible,key=lambda i:(-scores[i][name],i),default=None)
     return picks
@@ -145,10 +145,9 @@ def reason(scores,pick,result):
     if not scores:
         return "no_candidate"
     if pick is None:
-        if all(v["recent"] is None and v["regime"] is None and v["context"] is None and v["learned"] is None
-               for v in scores.values()):
+        if all(v["forecast"]["gate"] in ("sparse","coverage") for v in scores.values()):
             return "insufficient_or_missing"
-        return "no_positive_consensus"
+        return "no_supported_edge"
     if not result["legs"]:
         return "allocation_refused"
     return "missing_path" if result["gap"] else "settled"
@@ -162,6 +161,9 @@ class Replay:
         self.seed=seed
         self.last=None
         self.learner=Learner()
+        self.evidence=op.Evidence()
+        self.audit=op.Audit()
+        self.probe_count=Counter()
         self.accounts={name:t.Portfolio() for name in POLICIES}
         self.controls={i:t.Portfolio() for i in panel}
         self.reasons=Counter()
@@ -184,6 +186,7 @@ class Replay:
         self.last=at
         clock=mt.broker_time(at)
         orders={}
+        families={}
         scores={}
         cache={}
         for i,x in self.panel.items():
@@ -192,20 +195,38 @@ class Replay:
                 cache[key]=c.choose(at,fs,dict(x,regime_filter=x["regime"]))
             if cache[key]:
                 orders[i]=cache[key]
-                scores[i]=self.learner.predict(at,i,context(clock,orders[i]),vector(clock,orders[i]))
+                state=context(clock,orders[i])
+                row=self.learner.predict(at,i,state,vector(clock,orders[i]))
+                families[i],terms=op.proposal(x,orders[i],state,FEE)
+                forecast=self.evidence.forecast(at,i,families[i],terms)
+                row.update(forecast=forecast,ensemble=forecast["score"],challenger=forecast["challenger"])
+                scores[i]=row
         picks=decide(scores,self.fixed,self.seed,at)
+        probe=None
+        if validate and picks["ensemble"] is None and orders:
+            # Rotate through neglected candidates even if none can be scored.
+            # Neither this probe nor the challenger can change the main choice.
+            pool=[i for i in orders if i!=picks["challenger"]]
+            probe=min(pool,key=lambda i:(self.probe_count[i],i),default=None)
+            if probe is not None:
+                self.probe_count[probe]+=1
         # All policies have now committed. No rows or shadow returns above.
         moves={}
+        path_status={}
         def move(x,s,d,b):
             side=-d if b.endswith("fade") else d
             delay=x["delay"]+5*int(b.startswith("wait"))
             k=(s,side,delay,x["stop"],x["target"],x["end"])
             if k not in moves:
-                moves[k]=t.trade(rows.get(s,()),at,fs[s],side,False,delay=delay,
-                                loss=x["stop"],gain=x["target"],end=x["end"])
+                moves[k],why=t.path(rows.get(s,()),at,fs[s],side,False,delay=delay,
+                                    loss=x["stop"],gain=x["target"],end=x["end"])
+                path_status[k]=why or "observed"
+                if validate:
+                    self.audit.paths[path_status[k]]+=1
             return moves[k]
 
         shadows={}
+        labels=[]
         for i,order in orders.items():
             # Common initial equity for every expert to avoid survivorship bias.
             r=settle(t.Portfolio(),clock,order,self.panel[i],move)
@@ -214,8 +235,10 @@ class Replay:
                 continue
             value=None if r["gap"] else r["stress"]*10000/t.INITIAL
             self.learner.observe(at,i,scores[i]["state"],value,scores[i]["features"])
+            labels.append((i,families[i],r["net"]*10000/t.INITIAL,r["stress"]*10000/t.INITIAL,r["gap"]))
             shadows[i]=dict(status="missing" if r["gap"] else "filled",
                             stress_bp=value,net=r["net"],symbols=[v["symbol"] for v in r["legs"]])
+        self.evidence.observe(at,clock//86400,labels)
         if not validate:
             self.stats["training_hours"]+=1
             return
@@ -227,10 +250,16 @@ class Replay:
         # and risk limits, never from an independent successful trajectory.
         previous=self.previous.get("ensemble")
         base=self.accounts["ensemble"]
-        clone=t.Portfolio()
-        clone.equity,clone.peak=base.equity,base.peak
-        clone.opening,clone.day=base.opening,base.day
-        hold=settle(clone,clock,orders.get(previous,()),self.panel.get(previous),move)
+        def compare(i):
+            clone=t.Portfolio()
+            clone.equity,clone.peak=base.equity,base.peak
+            clone.opening,clone.day=base.opening,base.day
+            return settle(clone,clock,orders.get(i,()),self.panel.get(i),move)
+
+        # Only the precommitted challenger is a feasible alternative to pass.
+        # All other outcomes are hindsight diagnostics, never learning inputs.
+        alternatives={i:compare(i) for i in orders if i!=picks["ensemble"]}
+        hold=alternatives[previous] if previous in alternatives else compare(previous)
         settled={}
         for name,i in picks.items():
             p=self.accounts[name]
@@ -246,6 +275,7 @@ class Replay:
         actual=settled["ensemble"]
         why=reason(scores,chosen,actual)
         self.reasons[why]+=1
+        self.audit.record(at,clock//86400,why,scores,actual,alternatives,picks["challenger"],probe,FEE)
         action=("pass" if chosen is None else "refused" if not actual["legs"] else
                 "entry" if previous is None else "keep" if previous==chosen else "switch")
         contrast=self.contrasts[action]
@@ -277,6 +307,9 @@ class Replay:
         return dict(at=at,period=period,selection=picks,reason=why,scores=scores,
                     action=action,previous=previous,hold=hold,
                     accounts=settled,shadow=shadows,post_best_bp=max(0,best[0]),
+                    probe=probe,path_status=[[*k,v] for k,v in path_status.items() if v!="observed"],
+                    alternatives={i:dict(net=r["net"],stress=r["stress"],gap=r["gap"],
+                                         allocated=bool(r["legs"])) for i,r in alternatives.items()},
                     post_best_id=best[1] if best[0]>0 else None)
 
     def report(self):
@@ -299,6 +332,7 @@ class Replay:
                   for name,r in results.items() if r["eligible_for_comparison"]
                   and chosen["eligible_for_comparison"] and name!="ensemble"}
         return dict(primary="ensemble",accounts=results,advantage=relative,
+                    opportunity=self.audit.report(),
                     contrasts=dict(self.contrasts),examples=dict(self.examples),
                     fixed_accounts=controls,post_best_complete_fixed=hindsight,
                     months=self.by_month,regimes=dict(self.by_state),choices=self.choices,

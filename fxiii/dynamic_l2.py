@@ -12,7 +12,7 @@ import tempfile
 from . import coverage as c, codex_research as book, fast_price, history_periods
 from . import mt4_bars as mt, switching as sw
 
-VERSION="dynamic-1"
+VERSION="dynamic-2"
 
 
 def encode(x):
@@ -21,7 +21,7 @@ def encode(x):
 
 def fingerprint():
     from . import history_volume, market_feed
-    modules=(sw,c,c.t,c.lab,c.t.cap,mt,fast_price,history_volume,market_feed,history_periods)
+    modules=(sw,sw.op,c,c.t,c.lab,c.t.cap,mt,fast_price,history_volume,market_feed,history_periods)
     return sha256(Path(__file__).read_bytes()+b"".join(
         Path(m.__file__).read_bytes() for m in modules)).hexdigest()
 
@@ -39,7 +39,7 @@ def file_digest(f):
 
 
 def check(spec,notes):
-    if set(spec)-{"sample"}!={"plans","validation","ids","fixed","seed","hypothesis"}:
+    if set(spec)-{"sample","horizons"}!={"plans","validation","ids","fixed","seed","hypothesis"}:
         raise ValueError("experiment_fields")
     plans=spec["plans"]
     if not isinstance(plans,dict) or not plans:
@@ -93,6 +93,17 @@ def check(spec,notes):
         i=rng.randrange(c.size(grid))
         if c.config(grid,i)["policy"]!="pass":
             selected.add(i)
+    # Lock matched short/medium/long exits before looking at any returns.
+    expand=spec.get("horizons",False)
+    if type(expand) is not bool:
+        raise ValueError("horizons")
+    if expand:
+        for i in sorted(selected):
+            base=c.config(grid,i)
+            for target,end in ((1.5,20),(3,30),(5,50)):
+                selected.add(c.index(grid,dict(base,target=target,end=end)))
+        if len(selected)>512:
+            raise ValueError("expanded_panel")
     panel={i:c.config(grid,i) for i in sorted(selected)}
     if any(x["policy"]=="pass" for x in panel.values()):
         raise ValueError("pass_is_separate")

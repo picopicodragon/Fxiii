@@ -156,14 +156,14 @@ def saved_price(folder,runs,budget=13000,seed=509,priors=()):
     from . import batches
     data=json.loads((folder/"complete.json").read_text(encoding="utf-8"))
     snap=data["snapshot"]
-    if (data["version"]!=fast.VERSION or data["axes"]!=json.loads(json.dumps(list(fast.GRID.items())))
+    if (data["version"] not in fast.READABLE or data["axes"]!=json.loads(json.dumps(list(fast.GRID.items())))
             or set(snap["ids"])!=set(batches.page(fast.GRID,3,1))
             or set(data["checksums"])!=set(snap["plans"])):
         raise ValueError("incompatible_snapshot")
-    return price(folder,snap,budget,seed,priors,runs,data["checksums"])
+    return price(folder,snap,budget,seed,priors,runs,data["checksums"],data["version"])
 
 
-def price(folder,snap,budget=13000,seed=509,priors=(),runs=1,checksums=None):
+def price(folder,snap,budget=13000,seed=509,priors=(),runs=1,checksums=None,version=fast.VERSION):
     """Chronological replay of search decisions over the verified exhaustive table."""
     if repetitions.choose_runs(runs)==0:
         return None
@@ -174,7 +174,7 @@ def price(folder,snap,budget=13000,seed=509,priors=(),runs=1,checksums=None):
     for label,name in snap["plans"].items():
         if checksums is None:
             fast.verify_plan(label,name,snap["key"])
-        hashes[label]=fast.verified(folder/label,name,len(snap["ids"]))["sha256"]
+        hashes[label]=fast.verified(folder/label,name,len(snap["ids"]),version)["sha256"]
     if checksums is not None and hashes!=checksums:
         raise ValueError("changed_results")
     meta=dict(version=scout.VERSION,kind="price",budget=budget,priors=list(priors),
