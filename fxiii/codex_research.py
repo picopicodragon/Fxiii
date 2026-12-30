@@ -101,6 +101,20 @@ def dynamic_review(folder):
         challenges.append("stress_not_positive")
     if primary["after_best_month"]<=0:
         challenges.append("best_month_dependence")
+    if "opportunity" in summary:
+        if not primary["switches"]:
+            challenges.append("no_strategy_switch")
+        observed=summary["opportunity"]["observed_only"]
+        if observed["net"]>0:
+            if observed["without_best_day"]<=0:
+                challenges.append("best_day_dependence")
+            if any(n<=0 for n in observed["without_currency"].values()):
+                challenges.append("currency_dependence")
+        passes=summary["opportunity"]["passes"].values()
+        if any(r.get("robust_missed") for r in passes):
+            challenges.append("missed_stress_positive_challenger")
+        if any(r.get("unresolved") or r.get("missing") for r in passes):
+            challenges.append("unresolved_alternatives")
     for name in ("fixed","random","pass"):
         delta=summary["advantage"].get(name)
         if not delta or min(delta["net"],delta["stress"])<=0:

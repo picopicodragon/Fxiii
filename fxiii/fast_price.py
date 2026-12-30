@@ -2,7 +2,6 @@
 import argparse
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from contextlib import closing
 from hashlib import sha256
 from itertools import product
 import json
@@ -18,7 +17,8 @@ from . import coverage as c, history_periods as periods, mt4_bars as mt
 GRID=dict(c.M1,frames=("aligned","control"))
 TOTAL=466560
 RECORD=struct.Struct("<6d4I")
-VERSION="price-full-1"
+VERSION="price-full-2"
+READABLE=("price-full-1",VERSION)
 
 
 def check_contract():
@@ -81,7 +81,7 @@ def pack(frames,out):
     check_contract()
     if not frames or len(frames)>750:
         raise ValueError("one_month_required")
-    out.write(struct.pack("<IH",0x46584731,len(frames)))
+    out.write(struct.pack("<IH",0x46584732,len(frames)))
     currencies={}
     keys=("stop","policy","signal","regime","frames")
     sequences={k:bytearray() for k in product(*(GRID[name] for name in keys))}
@@ -100,14 +100,18 @@ def pack(frames,out):
             f=fs[s]
             a,b=(currencies.setdefault(k,len(currencies)) for k in (s[:3],s[3:]))
             prices=[]
-            for minute,r in enumerate(rows.get(s,())[:51]):
-                if r[0]!=(at+60*minute)*1000:
-                    break
-                prices.extend(r[1:5])
+            present=0
+            for r in rows.get(s,()):
+                minute,rest=divmod(r[0]-at*1000,60000)
+                if rest or not present.bit_length()<=minute<60:
+                    raise ValueError("minute_order")
+                present|=1<<minute
+                if minute<=50:
+                    prices.extend(r[1:5])
             data=(f["price"],100000*f["price"]*f["fx"],f["stop"],f["slow"],f["atr"])
             if not all(map(math.isfinite,data)) or min(data[:3])<=0 or data[4]<=0:
                 raise ValueError("features")
-            out.write(struct.pack("<BB5dB",a,b,*data,len(prices)//4))
+            out.write(struct.pack("<BB5dQ",a,b,*data,present))
             out.write(struct.pack(f"<{len(prices)}d",*prices))
         for k,codes in orders(at,fs,numbers):
             sequences[k].extend(struct.pack("<HB",j,len(codes)))
@@ -174,10 +178,10 @@ def verify_plan(label,name,key):
     mt.guard_window(key,*mt.period_range(label))
 
 
-def verified(target,name,n):
+def verified(target,name,n,version=VERSION):
     summary=json.loads((target/"summary.json").read_text())
     raw=(target/"results.bin").read_bytes()
-    if (summary["version"]!=VERSION or summary["plan"]!=name or summary["checked"]!=n
+    if (version not in READABLE or summary["version"]!=version or summary["plan"]!=name or summary["checked"]!=n
             or summary["logical"]!=TOTAL or summary["execution"] is not False
             or len(raw)!=TOTAL*RECORD.size or sha256(raw).hexdigest()!=summary["sha256"]):
         raise ValueError("checksum")
@@ -196,13 +200,14 @@ def month(job):
     c.inputs.cache_clear()
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         tmp=Path(tmp)
-        raw,groups=replay(c.inputs(name)[0],exe,tmp)
-        with closing(c.readonly(c.HOME/(name+".sqlite3"))) as db:
-            refs={i:r for i,r in db.execute("SELECT i,payload FROM results") if i in prior_ids}
-        if refs.keys()!=prior_ids:
-            raise ValueError("missing_baseline")
-        for i,r in refs.items():
-            reconcile(raw,i,json.loads(r))
+        frames=c.inputs(name)[0]
+        raw,groups=replay(frames,exe,tmp)
+        # Frozen v1 ledgers used positional fills. Recompute references on the
+        # same frozen input with the timestamp-based Python implementation.
+        cache={}
+        for i in sorted(prior_ids):
+            reconcile(raw,i,c.evaluate_m1(frames,c.config(GRID,i),cache))
+        refs=prior_ids
         summary=dict(version=VERSION,plan=name,logical=TOTAL,unique_schedules=groups,
                      checked=len(refs),sha256=sha256(raw).hexdigest(),execution=False)
         publish=tmp/"verified"

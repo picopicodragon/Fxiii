@@ -24,6 +24,10 @@ class FastPrice(TestCase):
                            breakout=1,wick=-1,acceleration=0,mt4=dict.fromkeys(fast.mt.SECONDS,direction))
                 count={0:0,1:4,2:19}.get(h,60)
                 rows[s]=[((at+60*i)*1000,100.,100.+.002*i,99.99,100.+.001*i) for i in range(count)]
+                if h==3:rows[s]=rows[s][1:]
+                if h==4:rows[s]=rows[s][6:]
+                if h==5:del rows[s][9]
+                if h==6:rows[s]=rows[s][53:]
             frames.append((at,fs,rows))
         c.prepared(frames)
         with tempfile.TemporaryDirectory() as temp:

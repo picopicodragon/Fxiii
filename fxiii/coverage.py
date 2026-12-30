@@ -272,6 +272,8 @@ def freeze(kind,source,grid):
         grid=mesh_grid(set(grid["direction"])|seen)
     plan=dict(version=VERSION,kind=kind,source=source,axes=list(grid.items()),
               cost=lab.FEE,limits=t.cap.LIMITS,symbols=t.PAIRS,execution=False)
+    if kind in ("m1","mt4"):
+        plan["minute_path"]="timestamp"
     raw=core.encode(plan).encode()
     name=sha256(raw).hexdigest()
     path=HOME/(name+".z")
@@ -324,6 +326,8 @@ def inputs(name):
 def chunk(job):
     name,ids=job
     plan=load_plan(name)
+    if plan["kind"] in ("m1","mt4") and plan.get("minute_path")!="timestamp":
+        raise ValueError("refreeze_for_timestamp_ledger")
     frames,events=inputs(name)
     grid=dict(plan["axes"])
     cache={}
@@ -385,7 +389,8 @@ def inherit(name,run):
     data=json.loads(path.read_text(encoding="utf-8"))
     old=data["plan"]
     period=plan["source"]["period"]
-    if (old["version"] not in ("0.5.1","0.5.2","0.5.6") or old["execution"] is not False
+    versions=("0.5.9",) if plan.get("minute_path")=="timestamp" else ("0.5.1","0.5.2","0.5.6")
+    if (old["version"] not in versions or old["execution"] is not False
             or sha256(lab.encode(old).encode()).hexdigest()[:16]!=run
             or old["periods"][0]!=period or old["fee_bp"]!=lab.FEE
             or data["inputs"][period]["keys"]!=plan["source"]["keys"]

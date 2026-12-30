@@ -47,7 +47,14 @@ class ReplayTests(unittest.TestCase):
         rows[1]=(3660000,150.,151.,149.,150.)
         self.assertLess(t.trade(rows,3600,f,1,False),0)
         self.assertGreater(t.trade(rows,3600,f,1,True),0)
-        self.assertIsNone(t.trade(rows[1:],3600,f,1,False))
+        # Missing pre-entry minute is irrelevant. A missing entry still blocks.
+        self.assertEqual(t.trade(rows[1:],3600,f,1,False),t.trade(rows,3600,f,1,False))
+        self.assertIsNone(t.trade(rows[2:],3600,f,1,False))
+        self.assertEqual(t.path(rows[:2],3600,f,1,False)[1],None)
+        self.assertEqual(t.path(rows[6:10]+rows[11:],3600,f,1,True)[1],"exit")
+        self.assertEqual(t.path(rows[7:],3600,f,1,True)[1],"entry")
+        self.assertEqual(t.path([],3600,f,1,True)[1],"empty")
+        self.assertEqual(t.trade(rows[6:],3600,f,1,True),t.trade(rows,3600,f,1,True))
         self.assertFalse(t.factors({"USDJPY":rows[:-1]}))
 
     def test_grid(self):
