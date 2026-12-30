@@ -1,6 +1,7 @@
 """Per-fold proposal memory. Validation outcomes never enter this module."""
 from collections import Counter
 from math import sqrt
+from .research_rank import Archive
 
 from . import coverage as c
 
@@ -39,6 +40,7 @@ class Memory:
         self.cells=Counter()
         self.leaders={}
         self.previous=None
+        self.archive=Archive()
 
     def advance(self,grid,lock,checksum):
         rows=lock["proposals"]
@@ -57,6 +59,7 @@ class Memory:
             self.counts[method]+=1
             self.reward[method]+=row["reward"]
             x=c.config(grid,i)
+            self.archive.observe(i,x,row)
             self.cells[stratum(x)]+=1
             for key,score in (("long",row["score"]),("recent",row["recent"])):
                 if score is None:
@@ -72,6 +75,8 @@ class Memory:
         else:
             floor=dict(cover=10,random=35,genetic=6,bayes=5,revisit=3,
                        regime=6,diversity=4,hypothesis=3)
+            if "predict" in quota:
+                floor.update(cover=5,genetic=5,revisit=2,predict=10,uncertain=5,archive=5)
             rates={k:(self.reward[k]+1)/(self.counts[k]+20) for k in quota}
             weights={k:floor[k]+(100-sum(floor.values()))*rates[k]/sum(rates.values())
                      for k in quota}
