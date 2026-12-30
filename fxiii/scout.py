@@ -11,7 +11,8 @@ from . import batches, coverage as c, strategy_lab as lab
 # Integer quotas per hundred unique configurations. Never eliminate a value.
 QUOTA=dict(cover=30,random=15,genetic=13,bayes=12,revisit=10,regime=10,
            diversity=5,hypothesis=5)
-VERSION="scout-3"
+VERSION="scout-4"
+ADAPTIVE=dict(QUOTA,predict=0,uncertain=0,archive=0)
 
 
 def random_ids(rng,size,exclude,n):
@@ -79,7 +80,7 @@ def explore(grid,evaluate,budget,seed,priors=(),memory=None):
     budget=min(budget,space-len(seen))
     if not budget:
         raise ValueError("exhausted")
-    allocation=memory.allocation(QUOTA,budget)
+    allocation=memory.allocation(ADAPTIVE if seen else QUOTA,budget)
     rng=random.Random(seed)
     names=list(grid)
     design=batches.schedule(grid,3)["configurations"]
@@ -149,6 +150,13 @@ def explore(grid,evaluate,budget,seed,priors=(),memory=None):
                         random_ids(rng,space,seen|set(reserved),allocation["random"]))),
                 cover=(allocation["cover"],((i,None) for i in reserved))),0)
     neighbours=memory.neighbourhood(grid,rng)
+    if seen:
+        remaining=space-len(seen)-len(trace)
+        size=min(remaining,5*(allocation["predict"]+allocation["uncertain"]))
+        pool=random_ids(rng,space,seen|trace.keys(),size)
+        predictions,uncertain=memory.archive.proposals(grid,pool)
+        predictions=iter(predictions)
+        uncertain=iter(uncertain)
     rounds=min(5,batch)
     for wave in range(1,rounds+1):
         ranked=sorted(scores,key=lambda i:(-scores[i],i))
@@ -171,6 +179,14 @@ def explore(grid,evaluate,budget,seed,priors=(),memory=None):
         def quota(k):
             return 3*(allocation[k]//rounds+1)
 
+        if seen:
+            def fresh(options):
+                for i,parent in options:
+                    if i not in trace:
+                        yield i,parent
+            add("predict",fresh(predictions))
+            add("uncertain",fresh(uncertain))
+            add("archive",memory.archive.mutate(grid,rng,quota("archive")))
         genetic=[]
         if len(elite)>=2:
             for _ in range(quota("genetic")):

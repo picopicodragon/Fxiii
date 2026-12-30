@@ -45,7 +45,7 @@ def summarize(space,trace,design,nominated,results,audit,truth):
     # Count misses before examining the blind sample. Unknown evidence is separate.
     audit_usable=sum(results[i]["usable"] for i in audit)
     stats={}
-    methods=list(scout.QUOTA)+["fallback"]
+    methods=list(scout.ADAPTIVE)+["fallback"]
     for method in methods:
         ids={i for i,r in trace.items() if r["method"]==method}
         hits=ids&found
@@ -53,7 +53,7 @@ def summarize(space,trace,design,nominated,results,audit,truth):
         stats[method]=dict(tried=len(ids),hits=len(hits),rate=ratio(len(hits),len(ids)),
             usable=sum(results[i]["usable"] for i in ids),proposed=len(proposals),proposed_hits=len(proposals&found),
             missed=None if truth is None else len(truth-proposals))
-    overlap={a+"+"+b:len(nominated[a]&nominated[b]) for a,b in combinations(scout.QUOTA,2)}
+    overlap={a+"+"+b:len(nominated[a]&nominated[b]) for a,b in combinations(scout.ADAPTIVE,2)}
     marginal=[]
     previous=0
     ordered=list(trace)
