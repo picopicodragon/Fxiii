@@ -3,7 +3,7 @@ from pathlib import Path
 import json
 import sys
 
-DEFAULT_RUNS=20
+DEFAULT_RUNS=36
 
 
 def message(stream,japanese,english):

@@ -15,7 +15,7 @@ class RepeatTests(TestCase):
 
     def test_prompt(self):
         with patch("builtins.input",return_value=""):
-            self.assertEqual(r.choose_runs(),20)
+            self.assertEqual(r.choose_runs(),36)
         with patch("builtins.input",side_effect=["bad","-2","1.5","0"]):
             self.assertEqual(r.choose_runs(),0)
         with patch("builtins.input",side_effect=EOFError):
@@ -24,6 +24,13 @@ class RepeatTests(TestCase):
             self.assertEqual(r.choose_runs(4),4)
         with self.assertRaises(ValueError):
             r.choose_runs(-1)
+
+    def test_default_after_computation(self):
+        with patch("sys.argv",["fast_price",__file__]), patch("builtins.input",return_value=""), \
+                patch.object(f,"run",return_value=Path("saved")),patch.object(a,"saved_price") as search:
+            f.main()
+            self.assertEqual(search.call_args.args[:2],(Path("saved"),36))
+        self.assertEqual(r.choose_runs(20),20)
 
     def test_compute_only_or_paused(self):
         for answer,folder in (("0",Path("saved")),("2",None)):
@@ -76,4 +83,4 @@ class RepeatTests(TestCase):
         with patch("sys.argv",["search_audit","--price","saved"]),patch("builtins.input",return_value=""), \
                 patch.object(a,"saved_price") as search:
             a.main()
-            self.assertEqual(search.call_args.args[:2],(Path("saved"),20))
+            self.assertEqual(search.call_args.args[:2],(Path("saved"),36))
