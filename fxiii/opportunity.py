@@ -98,8 +98,9 @@ class Evidence:
         residual=sum((x[0]-mean*x[2])**2 for x in daily.values())
         error=sqrt(residual*len(daily)/(len(daily)-1))/weight
         floor=mean-error
-        tail=total-max(x[0] for x in daily.values())
-        out.update(normal=mean,stress=stress,lower=floor,without_best_day=tail/weight)
+        best=max(daily.values(),key=lambda x:x[0])
+        tail=total-best[0]
+        out.update(normal=mean,stress=stress,lower=floor,without_best_day=tail/(weight-best[2]))
         if direct<=0 or floor<=0:
             return dict(out,gate="expectation")
         if tail<=0:
@@ -117,6 +118,7 @@ class Evidence:
 class Audit:
     def __init__(self):
         self.gates=Counter()
+        self.candidates=defaultdict(Counter)
         self.passes=defaultdict(Counter)
         self.paths=Counter()
         self.examples=defaultdict(list)
@@ -125,11 +127,42 @@ class Audit:
         self.regimes=defaultdict(Counter)
         self.probes=defaultdict(Counter)
 
+    def candidate(self,i,gate,reason,actual,alt,challenger,probe):
+        # Each comparison starts at the primary account's pre-decision state.
+        # Rows overlap across candidates and must never be summed as returns.
+        counts=self.candidates[i]
+        counts["offered"]+=1
+        counts["gate_"+gate]+=1
+        counts["challenger"]+=int(challenger==i)
+        counts["probe"]+=int(probe==i)
+        if alt is None:
+            counts["chosen"]+=1
+            counts[reason]+=1
+            return
+        if reason=="allocation_refused" or not alt["legs"]:
+            counts["refused"]+=1
+            return
+        if actual["gap"] or alt["gap"]:
+            counts["missing"]+=1
+            return
+        prefix="instead_" if actual["legs"] else "pass_"
+        delta=alt["net"]-actual["net"]
+        stress=alt["stress"]-actual["stress"]
+        counts[prefix+"comparable"]+=1
+        counts[prefix+"delta"]+=delta
+        counts[prefix+"stress_delta"]+=stress
+        counts[prefix+"better"]+=int(delta>0)
+        counts[prefix+"worse"]+=int(delta<0)
+        if delta>0 and stress>0:
+            counts[prefix+"both_better"]+=1
+            counts["blocked_by_"+gate]+=1
+
     def record(self,at,day,reason,scores,actual,alternatives,challenger,probe,fee):
         for i,row in scores.items():
             gate=row["forecast"]["gate"]
             self.gates[gate]+=1
             alt=alternatives.get(i)
+            self.candidate(i,gate,reason,actual,alt,challenger,probe)
             if alt and alt["legs"] and not alt["gap"]:
                 self.gates[gate+("_positive" if alt["stress"]>0 else "_nonpositive")]+=1
         for leg,move in zip(actual["legs"],actual["moves"],strict=True):
@@ -187,7 +220,8 @@ class Audit:
     def report(self):
         total=sum(self.day.values())
         return dict(gates=self.gates,paths=self.paths,passes=dict(self.passes),
-                    examples=dict(self.examples),by_state=dict(self.regimes),probes=dict(self.probes),
+                    candidates=dict(self.candidates),examples=dict(self.examples),
+                    by_state=dict(self.regimes),probes=dict(self.probes),
                     observed_only=dict(days=len(self.day),net=total,
                         without_best_day=total-max(self.day.values(),default=0.),
                         without_currency={k:total-v for k,v in self.currency.items()}))

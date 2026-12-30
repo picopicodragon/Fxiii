@@ -179,13 +179,33 @@ class DynamicTests(TestCase):
         self.assertEqual(summary["without_best_day"],0.)
         self.assertEqual(summary["without_currency"],{"JPY":0.,"USD":0.})
 
+    def test_better_alternative_during_trade_and_unresolved_path(self):
+        engine=trained()
+        at=hour("202202")
+        row=engine.step(*frame(at,False),"202202",True)
+        self.assertEqual(row["selection"]["ensemble"],FIRST)
+        self.assertGreater(row["alternatives"][SECOND]["stress"],0)
+        stats=engine.report()["opportunity"]
+        self.assertFalse(stats["passes"])
+        second=stats["candidates"][SECOND]
+        self.assertEqual(second["instead_both_better"],1)
+        self.assertAlmostEqual(second["instead_delta"],
+            row["alternatives"][SECOND]["net"]-row["accounts"]["ensemble"]["net"])
+        self.assertEqual(second["pass_comparable"],0)
+        self.assertEqual(stats["candidates"][FIRST]["settled"],1)
+        run=trained()
+        run.step(at,frame(at)[1],{},"202202",True)
+        unresolved=run.report()["opportunity"]["candidates"][SECOND]
+        self.assertEqual(unresolved["missing"],1)
+        self.assertEqual(unresolved["instead_comparable"],0)
+
     def test_seal_replay_and_codex(self):
         def plan(label):
             return dict(kind="mt4",source=dict(dataset="example",period=label),
                         axes=json.loads(d.encode(list(GRID.items()))),
                         limits=c.t.cap.LIMITS,cost=2.,execution=False)
         def frames(key,label,*unused):
-            return [frame(hour(label,j)) for j in range(24)]
+            return [frame(d.mt.utc_time(hour(label,j))) for j in range(24)]
         with tempfile.TemporaryDirectory() as tmp, patch.object(c,"load_plan",side_effect=plan), \
                 patch.object(d.mt,"guard_window"),patch.object(d.mt,"month_frames",side_effect=frames) as reader:
             root=Path(tmp)
@@ -212,6 +232,11 @@ class DynamicTests(TestCase):
             self.assertEqual(reader.call_count,3)
             packet=book.packet(root/"codex",dynamic=folder)
             result=packet["dynamic"]["summary"]
+            # Repeated hourly observations on only three days are too
+            # concentrated to authorize a primary selection.
+            self.assertEqual([r["id"] for r in packet["dynamic"]["overlooked"]],[FIRST])
+            self.assertEqual(result["opportunity"]["candidates"][str(FIRST)]["pass_both_better"],48)
+            self.assertIn("unselected_positive_fixed_control",packet["dynamic"]["challenges"])
             self.assertEqual(result["diagnostics"]["validation_hours"],48)
             self.assertEqual(result["hypothesis"],h)
             with gzip.open(folder/"decisions.jsonl.gz","rt") as f:
