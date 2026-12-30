@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 from . import continuous as sim, exit_book as law, meta_policy, mt4_bars as mt
 from . import exit_replay, codex_research as book
+from .native import shadow
 
 VERSION="dynamic-3"
 
@@ -15,7 +16,7 @@ VERSION="dynamic-3"
 def fingerprint():
     from . import dynamic_l2 as d
     modules=(sim,law,exit_replay,law.native,law.core,law.trailing,law.rrl,
-             __import__("fxiii.native.shadow",fromlist=["shadow"]))
+             shadow)
     return sha256(d.fingerprint().encode()+Path(__file__).read_bytes()+
                   b"".join(Path(m.__file__).read_bytes() for m in modules)).hexdigest()
 
@@ -28,7 +29,7 @@ def inputs(spec,home):
     panel=d.check(original,book.notebook(home/"codex"))
     arms=law.catalogue(spec["exits"])
     cfg=meta_policy.options(spec.get("meta",{}),panel)
-    if cfg["discovery"] or cfg["forward_after"] or cfg["trees"]:
+    if cfg["discovery"] is not None or cfg["forward_after"] is not None or cfg["trees"]:
         raise ValueError("incompatible_legacy_model")
     if cfg["tune"] is not None and (cfg["tune"] not in spec["plans"] or not
             min(spec["plans"])<cfg["tune"]<spec["validation"]):
@@ -123,7 +124,7 @@ def run(folder,home,plan):
                        if cfg["tune"] and month>=cfg["tune"] else "training")
                 study.boundary(phase)
                 frames=mt.month_frames(price,month,src.get("volume"),
-                                       src.get("volume_scope","exact"),src.get("symbols"))
+                                       src.get("volume_scope","exact"),src.get("symbols"),True)
                 lookup={at:(fs,rows) for at,fs,rows in frames}
                 if (not lookup or len(lookup)!=len(frames) or any(at%3600 or not
                         start<=mt.broker_time(at)<end for at in lookup)):
@@ -176,4 +177,5 @@ def review(summary,settings):
         checks.append("stress")
     return dict(challenges=checks,closed=report["counts"].get("closed",0),
                 unresolved=report["counts"].get("unresolved",0),censored=len(report["censored"]),
-                by_exit=report["by_exit"],execution=False,dispatch=False)
+                by_exit=report["by_exit"],vs_bracket=report["vs_bracket"],
+                open_comparisons=report["open_comparisons"],execution=False,dispatch=False)

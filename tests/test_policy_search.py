@@ -163,7 +163,7 @@ class Discovery(TestCase):
             config=dict(tune="202202",minimum=5,grid=0)
             spec=dict(plans={k:k for k in ("202201","202202","202203")},validation="202203",
                       ids=[FIRST,SECOND],fixed=FIRST,seed=8,hypothesis=h,meta=config)
-            folder=d.run(d.seal(spec,home),home)
+            folder=d.run(d.seal_legacy(spec,home),home)
             result=search.discover(folder,notes,[md.BASE])
             self.assertEqual(result["phases"]["validation"],14)
             delta=result["paired"]["combined"]
@@ -185,11 +185,11 @@ class Discovery(TestCase):
             key=search.publish(notes,result)
             child=dict(spec,meta=dict(config,discovery=key))
             with self.assertRaisesRegex(ValueError,"child_hypothesis"):
-                d.seal(child,home)
+                d.seal_legacy(child,home)
             child["hypothesis"]=book.append(notes,"hypothesis",fields,h)
             with self.assertRaisesRegex(ValueError,"design_contract"):
-                d.seal(dict(child,seed=777),home)
-            output=d.run(d.seal(child,home),home)
+                d.seal_legacy(dict(child,seed=777),home)
+            output=d.run(d.seal_legacy(child,home),home)
             packet=book.dynamic_review(output)
             self.assertIn("discovered",packet["meta_review"]["selectors"])
             with gzip.open(output/"meta.jsonl.gz","rt") as f:
@@ -197,7 +197,7 @@ class Discovery(TestCase):
             self.assertIn("discovered",rows[-1]["selection"])
             (notes/("design-"+key+".json")).write_text("{}")
             with self.assertRaisesRegex(ValueError,"design_contract"):
-                d.seal(child,home)
+                d.seal_legacy(child,home)
             (folder/"meta.jsonl.gz").write_bytes(b"invalid")
             with self.assertRaisesRegex(ValueError,"changed_meta"):
                 search.discover(folder,notes)

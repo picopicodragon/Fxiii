@@ -141,6 +141,57 @@ class JointTests(TestCase):
         self.assertFalse(runs[1].memory.cells)
         self.assertEqual(runs[1].results["ATR_BRACKET"]["missing"],1)
 
+    def test_entry_linking_and_missing_labels(self):
+        s=study()
+        s.cohorts[1]=dict(remaining=3,other={})
+        s.compare(1,"TR-20",10.)
+        self.assertFalse(s.paired)
+        s.compare(1,"ATR_BRACKET",3.)
+        self.assertEqual(s.paired["TR-20"]["delta_bp"],7.)
+        s.compare(1,"TR-30",None)
+        self.assertEqual(s.paired["TR-30"]["unresolved"],1)
+        self.assertFalse(s.cohorts)
+
+    def test_portfolio_held_across_hours_and_partial_not_final(self):
+        at,fs,_=frame(hour("202201"))
+        s=study(("TR-20",))
+        ctx,orders,r=s.decide(at,fs)
+        o=orders[0][0]
+        # No change to the simulated funding decision until closure.
+        orders=[(o,"TR-20",True,2.1,.01)]
+        def path(t,price):
+            return {"USDJPY":[((t+j*60)*1000,price,price,price,price) for j in range(60)]}
+        s.process(at,fs,path(at,100.),ctx,orders)
+        ctx,orders,r=s.decide(at+3600,fs)
+        self.assertEqual(r["reason"],"hold")
+        self.assertFalse(s.summary()["complete"])
+        s.process(at+3600,fs,path(at+3600,100+o.side),ctx,[])
+        self.assertEqual(s.counts["closed"],0)
+        s.process(at+7200,{},path(at+7200,100+.7*o.side),{},[])
+        self.assertEqual(s.counts["closed"],1)
+        self.assertTrue(s.summary()["complete"])
+        self.assertGreater(s.account.equity,d.c.t.INITIAL)
+
+    def test_boundary_never_marks_unclosed_as_zero(self):
+        s=study(("PROTECT",))
+        at,fs,_=frame(hour("202201"))
+        ctx,orders,r=s.decide(at,fs)
+        rows={"USDJPY":[((at+j*60)*1000,100.,100.,100.,100.) for j in range(60)]}
+        s.process(at,fs,rows,ctx,orders)
+        s.boundary("validation")
+        self.assertEqual(len(s.phases["training"]["censored"]),1)
+        self.assertFalse(s.active)
+        self.assertFalse(s.memory.cells)
+        self.assertTrue(s.memory.unresolved)
+
+    def test_missing_higher_frames_are_not_a_signal_gate(self):
+        at,fs,_=frame(hour("202201"))
+        fs["USDJPY"]["mt4"]={}
+        ev=sim.observe(at,fs,{})
+        offers=list(sim.options(at,ev,{FIRST:dict(A,frames="aligned")},0,[],Counter()))
+        self.assertEqual({o.side for o in offers},{1,-1})
+        self.assertFalse(any(o.aligned for o in offers))
+
     def test_sealed_continuous_replay(self):
         def plan(label):
             return dict(kind="mt4",source=dict(dataset="example",period=label),
@@ -156,6 +207,11 @@ class JointTests(TestCase):
             other=d.c.index(GRID,dict(A,end=50))
             spec=dict(plans={k:k for k in ("202201","202202")},validation="202202",
                       ids=[FIRST,SECOND,other],fixed=FIRST,seed=8,hypothesis=h,exits=["ATR_BRACKET"])
+            default={k:v for k,v in spec.items() if k!="exits"}
+            full=d.seal(default,home)
+            full_plan=book.read(home/"dynamic"/full/"plan.json")
+            self.assertEqual(full_plan["exits"],list(law.EXITS))
+            self.assertEqual(full_plan["version"],"dynamic-3")
             key=d.seal(spec,home)
             root=home/"dynamic"/key
             plan_data=book.read(root/"plan.json")

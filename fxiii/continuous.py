@@ -13,6 +13,7 @@ def observe(at, fs, learned):
     out={}
     for s,f in fs.items():
         votes={k:t.outlook(k,f,learned.get(s,0)) for k in t.L1 if k!="none"}
+        votes["none"]=0
         votes.update({k:f.get(k) for k in ("wick","breakout","acceleration")})
         out[s]=dict(at=at,votes=votes,frames=f.get("mt4",{}),relative=f["relative"],
                     regime=f["regime"],trend=t.sign(f["slow"]),atr=f["atr"],
@@ -99,8 +100,12 @@ def options(at, evidence, panel, seed, rules, counts):
                 directional=side*(d or 0)*(-1 if policy=="contrarian" else 1)
                 consensus=sum((v or 0)*side for v in r["votes"].values())/len(r["votes"])
                 prior=directional+.4*consensus+.2*(rel or 0)
-                if x["frames"]=="aligned":
+                if x["frames"]=="aligned" and r["frames"]:
                     prior+=.4 if align else -.2
+                if policy=="recent":
+                    prior+=.3*side*(r["votes"].get("online") or 0)
+                if policy=="regime":
+                    prior+=.3*side*r["trend"]*(1 if r["regime"]=="trend" else -1)
                 if policy=="aligned":
                     prior+=.4*(rel or 0)
                 if policy=="random":
@@ -117,6 +122,7 @@ class Memory:
     """Only completed, single-entry paired shadows contribute feedback."""
     def __init__(self):
         self.cells=defaultdict(lambda:deque(maxlen=72))
+        self.unresolved=Counter()
         self.direction=defaultdict(lambda:deque(maxlen=72))
 
     def record(self,offer,arm,net,fee):
@@ -129,7 +135,7 @@ class Memory:
 
     def lower(self,offer,arm,minimum):
         seq=self.cells.get((offer.cell(),arm),())
-        if len(seq)<minimum:
+        if len(seq)<minimum or self.unresolved[offer.cell(),arm]:
             return None
         mean=fmean(seq)
         return mean-sqrt(sum((x-mean)**2 for x in seq)/(len(seq)*(len(seq)-1)))*2
@@ -176,16 +182,47 @@ class Study:
         if phase==self.phase:
             return
         if self.phase:
+            if self.phase=="training":
+                for o,pos,funded,_ in self.active:
+                    if not funded:
+                        self.memory.unresolved[o.cell(),pos.arm]+=1
             self.phases[self.phase]=self.summary()
             if phase in self.phases:
                 raise ValueError("phase_order")
         self.phase=phase
         self.counts=Counter()
         self.results=defaultdict(Counter)
+        self.paired=defaultdict(Counter)
+        self.cohorts={}
+        self.mark_peak=t.INITIAL
+        self.mark_dd=0.
         self.active=[]
         self.previous=None
         self.account=t.Portfolio()
         self.blocked=False
+
+    def compare(self,entry,arm,value):
+        # One sampled L2 entry per timestamp. Keep the same-entry control
+        # until the last alternative resolves, even across calendar boundaries.
+        group=self.cohorts.get(entry)
+        if group is None:
+            return
+        group["remaining"]-=1
+        if arm=="ATR_BRACKET":
+            group["base"]=value
+        else:
+            group["other"][arm]=value
+        if "base" in group:
+            base=group["base"]
+            for name,v in group["other"].items():
+                if base is None or v is None:
+                    self.paired[name]["unresolved"]+=1
+                else:
+                    self.paired[name].update(n=1,delta_bp=v-base,
+                                             wins=int(v>base),losses=int(v<base))
+            group["other"].clear()
+        if not group["remaining"]:
+            del self.cohorts[entry]
 
     def summary(self):
         live=[dict(id=o.i,symbol=o.symbol,side=o.side,arm=pos.arm,
@@ -195,6 +232,8 @@ class Study:
         comparable=not self.blocked and not any(x["funded"] for x in live)
         return dict(account=self.account.report(),censored=live,counts=self.counts,
                     by_exit=dict(self.results),complete=comparable,
+                    vs_bracket=dict(self.paired),open_comparisons=len(self.cohorts),
+                    marked_close_drawdown=self.mark_dd,
                     eligible_for_comparison=bool(comparable and self.counts["closed"]))
 
     def decide(self,at,fs,extra=None,explore=True):
@@ -211,7 +250,6 @@ class Study:
             book.opening=book.equity
         counts=Counter()
         offers=list(options(at,evidence,self.panel,self.seed,self.cfg["rules"],counts))
-        self.counts.update(counts)
         occupied=self.blocked or any(b for _,_,b,_ in self.active)
         best=None
         shadows=[]
@@ -260,8 +298,9 @@ class Study:
             if ranked:
                 _,o,arm,fee,lots=ranked[0]
                 best=(o,arm,True,fee,lots)
+        self.counts.update(counts)
         self.counts["decisions"]+=1
-        reason="hold" if occupied else "enter" if best else "pass"
+        reason="unresolved" if self.blocked else "hold" if occupied else "enter" if best else "pass"
         self.counts[reason]+=1
         trace=dict(at=at,phase=self.phase,l1=evidence,counts=counts,reason=reason,
                    available=len(offers),eligible=len(ranked),
@@ -280,12 +319,18 @@ class Study:
     def process(self,at,fs,rows,contexts,orders,learn=True):
         events=[]
         queue=[]
+        if any(not b and name=="ATR_BRACKET" for _,name,b,_,_ in orders):
+            self.cohorts[at]=dict(remaining=sum(not b for _,_,b,_,_ in orders),other={})
         for o,name,funded,fee,lots in orders:
             start=at+60*(o.delay+self.cfg["latency"])
             s=o.symbol
             entry=next((r[1] for r in rows.get(s,()) if r[0]==start*1000),None)
             if entry is None:
                 self.missing(name,funded)
+                if not funded:
+                    self.compare(at,name,None)
+                    if learn:
+                        self.memory.unresolved[o.cell(),name]+=1
                 events.append(dict(status="missing_entry",arm=name,id=o.i,funded=funded))
                 continue
             x=self.panel[o.i]
@@ -300,7 +345,10 @@ class Study:
                 self.previous=(o.i,name)
             pos=law.Position(s,o.side,entry,start,f["atr"],x["stop"]*f["atr"],
                              x["target"]*f["atr"],fee,name,contexts[s],lots)
+            pos.decision=at
             gross=lots*allocation.PAPER.size*entry*f["fx"]
+            if funded:
+                self.account.max_lev=max(self.account.max_lev,gross/self.account.equity)
             self.active.append((o,pos,funded,gross))
             events.append(dict(status="entry",at=start,price=entry,arm=name,id=o.i,
                                symbol=s,side=o.side,funded=funded,lots=lots,fee=fee))
@@ -329,6 +377,10 @@ class Study:
                             b.turnover+=pos.lots*ev["fraction"]
                             b.daily[b.day]+=gain
                             b.counts["filled"]+=1
+                    if funded:
+                        marked=self.account.equity+pos.remaining*pos.prev*gross/10000
+                        self.mark_peak=max(self.mark_peak,marked)
+                        self.mark_dd=max(self.mark_dd,1-marked/self.mark_peak)
                     if pos.reason:
                         break
                 if not pos.reason and pos.last<at+3600 and not market_feed.gap_ok(
@@ -336,6 +388,10 @@ class Study:
                     raise ValueError("price_gap")
             except ValueError as error:
                 self.missing(pos.arm,funded)
+                if not funded:
+                    self.compare(pos.decision,pos.arm,None)
+                    if learn:
+                        self.memory.unresolved[o.cell(),pos.arm]+=1
                 events.append(dict(status="unresolved",id=o.i,arm=pos.arm,
                                    funded=funded,reason=str(error),opened=pos.opened))
                 continue
@@ -345,6 +401,7 @@ class Study:
                 self.counts["closed"]+=1
                 self.counts["closed_"+pos.reason]+=1
             else:
+                self.compare(pos.decision,pos.arm,pos.realized)
                 self.results[pos.arm].update(n=1,net_bp=pos.realized,
                    stress_bp=pos.realized-2*pos.cost,seconds=pos.last-pos.opened)
                 if learn:

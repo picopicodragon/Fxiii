@@ -240,7 +240,7 @@ def period_range(period):
             int(datetime(y+int(m==12),m%12+1,1,tzinfo=timezone.utc).timestamp()))
 
 
-def month_frames(key,period,volume_key=None,scope="exact",symbols=None):
+def month_frames(key,period,volume_key=None,scope="exact",symbols=None,evidence_only=False):
     from . import strategy_lab as lab
     meta=manifest(key)
     start,stop=period_range(period)
@@ -275,9 +275,16 @@ def month_frames(key,period,volume_key=None,scope="exact",symbols=None):
                     continue
                 closed_frames=asof(db,at,first,end,volume=volume)
                 view=context(closed_frames)
-                if view and volume:
-                    activity[at,symbol]=hv.ratios(closed_frames)
-                if view:
+                if evidence_only and view is None:
+                    # A missing higher frame is not a directional veto. Never use
+                    # a stale frame as a current activity observation.
+                    fresh={k:v for k,v in closed_frames.items() if not v["lag"]}
+                    if volume:
+                        activity[at,symbol]=hv.ratios(fresh)
+                    evidence.setdefault(at,{})[symbol]={}
+                elif view:
+                    if volume:
+                        activity[at,symbol]=hv.ratios(closed_frames)
                     evidence.setdefault(at,{})[symbol]=view
     frames=[]
     for at,views in sorted(evidence.items()):

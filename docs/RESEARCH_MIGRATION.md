@@ -65,3 +65,19 @@ Windowsの `scripts/inspect-windows.ps1` は候補EAとプロセス、DB件数�
 - 再照会した旧ドラフト #14/#16/#28/#29 は引き続き開いている。#16 Dot のDFX-001等の研究文献は固定基線に収録済み。後続差分を上書きせず、無料AI比較実接続・独立研究の時点証拠等の未実装内容は次工程で継承する。新リポジトリに未マージPRなし（照会時点）。
 
 - v0.4.0: 旧保全記録の判定式一致と選択の有効性は別の証拠。旧の固定比較対照は記録済み受理経路と登録/引退・結果既知時点だけを使い、前向き台帳に合算しない。最新サイクルの入力欠測を明示し、旧成績を現行候補の適格性に移植しない。
+
+## 連続保有における出口の照合
+
+固定 e1fd145 の検証済み参照コピーを再照合。名称の違いだけで重複するものは同じ数式を使う。新しい研究用経路は fxiii/exit_book.py に集約した。
+
+|旧資料|採用先と差分|
+|---|---|
+|profit_trailing、disagreement_research|TP-00、TR各幅、床付き、PRE各方式、ファンダメンタル・ムード8条件。NO-TIMEは同じ追随式に統合。TIMEDの鮮度条件を維持し期限を除去|
+|mesh_research|保有判断HOLDS、EXITSの全名称を受付。KEEPとTIMEは保護のみ。NATIVEと長期版は元の式に対応付け。24時間の観測上限なし|
+|exit_research_v2、independent_strategies|V2各条件。期限に依存した停滞の観測窓は旧上限30分に固定。mixedの時間決済を除去。独立戦略の根拠失効・追随は同型のV2に統合|
+|edge_study|RULE・HALF・RANDOM_RULEは記録された線・目標・失効条件で判定。TRAILはV2/TRAIL。反対方向、遅延・無作為の入口対照と出口を区別|
+|market_universe、relative_volume、unified_portfolio|根拠・目標・追随、30bpと25bpの保護、40bpからの15bp戻し。出来高根拠は記録が必要|
+|research_completion、research_v5、opportunity_research|固定・建値・追随・狭幅・広幅、対称ATR障壁|
+|rollover_strategy、rrl_research|スプレッド回復と縮小判断。持越しタイムアウトは廃止、RRLはロット単位に切り下げ。実測入力がなければ留保|
+
+保護を持たない旧対照にも研究口座側の損失制約を加える。旧気配列の再現とMT4価格足での研究を区別する。個別の旧情報源・学習器の再構成、時間指定だけの退出、操作による手動決済、実口座の操作は対象外。

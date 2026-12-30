@@ -109,6 +109,7 @@ class Position:
     remaining: float = 1.
     reason: str | None = None
     last: int = field(init=False)
+    decision: int | None = None
 
     def __post_init__(self):
         self.arm=catalogue([self.arm])[0]
@@ -118,7 +119,10 @@ class Position:
             raise ValueError("position")
         self.last=self.opened
         self.prev=-self.cost
+        self.peak=-self.cost
         observed(self.initial,self.opened)
+        if self.arm=="V2/PARTIAL" and round(self.lots*100)%2:
+            raise ValueError("partial_lot_step")
         if any(self.initial.get(k) is None for k in required(self.arm)):
             raise ValueError("entry_evidence")
 

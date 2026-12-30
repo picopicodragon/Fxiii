@@ -124,9 +124,12 @@ def management(spec,panel,home):
 
 
 def seal(spec,home):
-    if "exits" in spec:
-        from . import continuous_replay
-        return continuous_replay.seal(spec,home)
+    """All new plans use continuous exits unless the archived API is requested."""
+    from . import continuous_replay, exit_book
+    return continuous_replay.seal({"exits":list(exit_book.EXITS),**spec},home)
+
+
+def seal_legacy(spec,home):
     panel=check(spec,book.notebook(home/"codex"))
     locked=dict(version=VERSION,spec=spec,code=fingerprint(),
                 policies=sw.POLICIES,fee=sw.FEE,limits=c.t.cap.LIMITS,
@@ -232,10 +235,7 @@ def main():
         spec=book.read(args.seal)
         if args.legacy and "exits" in spec:
             cli.error("legacy plans cannot use continuous exits")
-        if not args.legacy:
-            from .exit_book import EXITS
-            spec.setdefault("exits",list(EXITS))
-        print(seal(spec,c.HOME))
+        print((seal_legacy if args.legacy else seal)(spec,c.HOME))
     else:
         print(run(args.run,c.HOME))
 
