@@ -75,13 +75,15 @@ def trade(rows,at,f,side,wait,*,delay=None,loss=2,gain=1.5,end=30):
     return path(rows,at,f,side,wait,delay=delay,loss=loss,gain=gain,end=end)[0]
 
 
-def path(rows,at,f,side,wait,*,delay=None,loss=2,gain=1.5,end=30):
+def path(rows,at,f,side,wait,*,delay=None,loss=2,gain=1.5,end=30,detail=None):
     """Sorted M1 rows may be sparse. Require only entry through actual exit."""
     offset=(6 if wait else 1) if delay is None else delay
     if not 1<=offset<=end<60:
         raise ValueError("outside_hour")
     first=bisect_left(rows,(at+offset*60)*1000,key=itemgetter(0))
     entry=None
+    adverse=favorable=0.
+    cause="timeout"
     for i in range(offset,end+1):
         j=first+i-offset
         if j>=len(rows) or rows[j][0]!=(at+i*60)*1000:
@@ -93,12 +95,24 @@ def path(rows,at,f,side,wait,*,delay=None,loss=2,gain=1.5,end=30):
         target=entry+side*gain*f["atr"]
         # Stop first on ambiguous OHLC paths. Gaps through stops use the worse open.
         if (l<=stop if side==1 else h>=stop):
+            cause="stop"
             close=min(stop,o) if side==1 else max(stop,o)
             break
         if (h>=target if side==1 else l<=target):
+            cause="target"
             close=target
             break
         close=c
+        if detail is not None:
+            adverse=min(adverse,side*(l-entry),side*(h-entry))
+            favorable=max(favorable,side*(l-entry),side*(h-entry))
+    if detail is not None:
+        # No intrabar ordering assumption beyond stop-first. Only include the
+        # actual fill and open for a trigger bar, never its post-exit extrema.
+        scale=10000/f["price"]
+        detail.update(mae=-min(adverse,side*(close-entry),side*(o-entry))*scale,
+                      mfe=max(favorable,side*(close-entry))*scale,
+                      minutes=i-offset+1,exit=cause)
     return 10000*side*(close-entry)/f["price"],None
 
 

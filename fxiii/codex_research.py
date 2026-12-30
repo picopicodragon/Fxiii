@@ -133,7 +133,9 @@ def dynamic_review(folder):
         delta=summary["advantage"].get(name)
         if not delta or min(delta["net"],delta["stress"])<=0:
             challenges.append("no_confirmed_edge_over_"+name)
-    return dict(summary=summary,sha256=digest_file(folder/"summary.json"),
+    from . import meta_review
+    return dict(summary=summary,meta_review=meta_review.review(folder,settings,summary),
+                sha256=digest_file(folder/"summary.json"),
                 challenges=challenges,candidates=settings["candidates"],overlooked=overlooked,execution=False)
 
 
@@ -153,6 +155,9 @@ def packet(home,series=None,forward=None,dynamic=None):
         with closing(sqlite3.connect(forward.resolve().as_uri()+"?mode=ro",uri=True)) as db:
             db.execute("BEGIN")
             packet["forward"]=research_link.summary(db,time.time())
+        if dynamic and packet["dynamic"].get("meta_review"):
+            from .meta_review import forward_check
+            packet["forward_meta"]=forward_check(dynamic,packet["dynamic"]["summary"],forward)
     return packet
 
 

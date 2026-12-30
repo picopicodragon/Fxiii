@@ -156,6 +156,7 @@ def reason(scores,pick,result):
 class Replay:
     """An account per policy, never one account per month or winning strategy."""
     def __init__(self,panel,fixed,seed):
+        self.meta=None
         self.panel=panel
         self.fixed=fixed
         self.seed=seed
@@ -210,6 +211,8 @@ class Replay:
             probe=min(pool,key=lambda i:(self.probe_count[i],i),default=None)
             if probe is not None:
                 self.probe_count[probe]+=1
+        if self.meta:
+            prepared=self.meta.begin(at,fs,orders,scores,validate)
         # All policies have now committed. No rows or shadow returns above.
         moves={}
         path_status={}
@@ -238,6 +241,10 @@ class Replay:
             labels.append((i,families[i],r["net"]*10000/t.INITIAL,r["stress"]*10000/t.INITIAL,r["gap"]))
             shadows[i]=dict(status="missing" if r["gap"] else "filled",
                             stress_bp=value,net=r["net"],symbols=[v["symbol"] for v in r["legs"]])
+        if self.meta:
+            detail=self.meta.finish(at,fs,rows,period,orders,picks,prepared,validate,
+                                    at+3600<=self.meta.cutoff)
+            self.record_meta(detail)
         self.evidence.observe(at,clock//86400,labels)
         if not validate:
             self.stats["training_hours"]+=1
