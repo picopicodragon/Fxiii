@@ -2,7 +2,8 @@
 from contextlib import ExitStack,closing
 from hashlib import sha256
 from itertools import combinations
-from math import comb,sqrt
+from math import comb
+from .scout_memory import Memory, evidence
 from pathlib import Path
 import argparse
 import json
@@ -16,12 +17,7 @@ from . import history_periods as hp, repetitions
 # Each point is (fee-adjusted value, stressed value, drawdown cost, filled, gap).
 # Do not infer profit from non-executable rows, nor replace missing paths by wins.
 def training(series):
-    active=[r for r in series if r[3] and not r[4]]
-    profile=[r[1] if r[3] and not r[4] else None for r in series]
-    if not active:
-        return None,profile
-    score=sum(r[1]-r[2] for r in active)/sqrt(len(active)+2)
-    return score,profile
+    return evidence(series)[:2]
 
 
 def outcome(series):
@@ -102,7 +98,9 @@ def save(path,value):
         dest.rename(path)
 
 
-def trial(folder,plan,grid,train,validate,reference=None):
+def trial(folder,plan,grid,train,validate,reference=None,memory=None):
+    memory=memory or Memory()
+    plan=dict(plan,previous=memory.previous)
     budget=plan["budget"]
     seed=plan["seed"]
     space=c.size(grid)
@@ -114,28 +112,37 @@ def trial(folder,plan,grid,train,validate,reference=None):
         if (prior["lock"]!=sha256((folder/"locked.json").read_bytes()).hexdigest() or prior["plan"]!=digest(plan)
                 or prior["scores_sha256"]!=sha256((folder/"scores.json").read_bytes()).hexdigest()):
             raise ValueError("changed_results")
+        lock=json.loads((folder/"locked.json").read_text(encoding="utf-8"))
+        memory.advance(grid,lock,prior["lock"])
         return prior
-    trace,design,nominations=scout.explore(grid,train,budget,seed,plan["priors"])
-    audit=scout.random_ids(random.Random(f"blind-{seed}"),space,set(trace),min(space-budget,budget//20))
-    locked=dict(proposals=trace,audit=audit,design=design,
+    trace,design,nominations=scout.explore(grid,train,budget,seed,plan["priors"],memory)
+    budget=len(trace)
+    searched=memory.tried|trace.keys()
+    audit=scout.random_ids(random.Random(f"blind-{seed}"),space,searched,min(space-len(searched),budget//20))
+    control=scout.random_ids(random.Random(f"equal-{seed}"),space,memory.control,budget)
+    locked=dict(control=control,proposals=trace,audit=audit,design=design,
                 nominations={k:sorted(ids) for k,ids in nominations.items()})
     # Freeze the complete proposal order and audit sample before any later scores.
     save(folder/"locked.json",locked)
-    ids=sorted([*trace,*audit])
+    ids=sorted(set(trace).union(audit,control))
     results=validate(ids)
     if set(ids)!=results.keys():
         raise ValueError("incomplete_validation")
     truth=reference() if reference else None
     summary=summarize(space,trace,design,nominations,results,audit,truth)
+    summary["random_hits"]=sum(results[i]["hit"] for i in control)
+    summary["control_hit_ids"]=sorted(i for i in control if results[i]["hit"])
+    summary["audit_hit_ids"]=sorted(i for i in audit if results[i]["hit"])
+    summary["remaining"]=space-len(searched)
+    summary["unsearched_fraction"]=summary["remaining"]/space
     if truth is not None:
-        # Equal-cost independent comparator, not part of the discovery set.
-        control=random.Random(f"equal-{seed}").sample(range(space),budget)
-        summary["reference"]["same_budget_random_hits"]=len(truth.intersection(control))
+        summary["reference"]["same_budget_random_hits"]=summary["random_hits"]
     summary.update(lock=digest(locked),plan=digest(plan),external_priors=bool(plan["priors"]))
     summary["leader_configs"]=[c.config(grid,i) for i in summary["leaders"]]
     save(folder/"scores.json",results)
     summary["scores_sha256"]=digest(results)
     save(folder/"summary.json",summary)
+    memory.advance(grid,json.loads((folder/"locked.json").read_text(encoding="utf-8")),summary["lock"])
     return summary
 
 
@@ -175,6 +182,7 @@ def price(folder,snap,budget=13000,seed=509,priors=(),runs=1,checksums=None):
     root=folder/("series-"+digest(dict(meta,seed=seed,runs=runs)))
     root.mkdir(exist_ok=True)
     curves={year:repetitions.Curve() for year in ("2013","2014","2015")}
+    memories={year:Memory() for year in curves}
     with ExitStack() as stack:
         tables={}
         for p in labels:
@@ -190,26 +198,38 @@ def price(folder,snap,budget=13000,seed=509,priors=(),runs=1,checksums=None):
                 references[year]={i for i in range(fast.TOTAL) if outcome(series(i,test))["hit"]}
             return references[year]
         for idx in range(runs):
-            current=dict(meta,seed=seed+idx)
+            if len(memories["2013"].tried)==fast.TOTAL:
+                break
+            current=dict(meta,seed=seed+idx,first_seed=seed)
             dest=folder/("scout-"+digest(current))
             folds={}
             for year,curve in curves.items():
                 train=[p for p in labels if p[:4]<year]
                 test=[p for p in labels if p[:4]==year]
                 def training_rows(ids):
-                    return {i:training(series(i,train)) for i in ids}
+                    return {i:evidence(series(i,train)) for i in ids}
                 def evaluate(ids):
                     return {i:outcome(series(i,test)) for i in ids}
                 plan=dict(current,train=train,validation=test)
-                folds[year]=trial(dest/year,plan,fast.GRID,training_rows,evaluate,lambda:truth(year,test))
+                folds[year]=trial(dest/year,plan,fast.GRID,training_rows,evaluate,lambda:truth(year,test),memories[year])
                 curve.add(seed+idx,dest/year,folds[year])
             save(dest/"folds.json",folds)
             save(root/f"run-{idx+1}.json",dict(folder=dest.name,seed=seed+idx,
                  metrics={k:v.rows[-1] for k,v in curves.items()}))
             print("search",idx+1,runs,flush=True)
+        # Export every eligible ID, even on a cache-only replay. Never feed this
+        # list or its complement to the proposal engine.
+        for year,curve in curves.items():
+            eligible=truth(year,[p for p in labels if p[:4]==year])
+            if curve.hits!=eligible & curve.tried:
+                raise ValueError("inconsistent_census")
+            save(root/f"census-{year}.json",dict(eligible=sorted(eligible),
+                 missed=sorted(eligible-curve.tried),space=fast.TOTAL,execution=False))
     save(root/"cumulative.json",{year:curve.rows for year,curve in curves.items()})
     if runs==1:
         save(dest/"cumulative.json",{year:curve.rows for year,curve in curves.items()})
+        for year in curves:
+            save(dest/f"census-{year}.json",json.loads((root/f"census-{year}.json").read_text(encoding="utf-8")))
         return dest
     return root
 
@@ -255,16 +275,17 @@ def mesh_points(name,ids):
         return result
 
 
-def mesh(names,train_count,budget,seed,priors=()):
+def mesh(names,train_count,budget,seed,priors=(),memory=None):
     grid=mesh_windows(names,train_count)
-    plan=dict(version=scout.VERSION,kind="mesh",train=names[:train_count],validation=names[train_count:],
+    memory=memory or Memory()
+    plan=dict(previous=memory.previous,version=scout.VERSION,kind="mesh",train=names[:train_count],validation=names[train_count:],
               budget=budget,seed=seed,priors=list(priors),axes=list(grid.items()),execution=False)
     root=c.HOME/("scout-"+digest(plan))
     def evaluate(ids,windows,reduce):
         data=[mesh_points(name,ids) for name in windows]
         return {i:reduce([row[i] for row in data]) for i in ids}
-    return trial(root,plan,grid,lambda ids:evaluate(ids,plan["train"],training),
-                 lambda ids:evaluate(ids,plan["validation"],outcome))
+    return trial(root,plan,grid,lambda ids:evaluate(ids,plan["train"],evidence),
+                 lambda ids:evaluate(ids,plan["validation"],outcome),memory=memory)
 
 
 def prior_ids(path,grid):
@@ -309,9 +330,12 @@ def main():
     priors=prior_ids(args.priors,grid)
     curve=repetitions.Curve()
     folders=[]
+    memory=Memory()
     for idx in range(runs):
+        if len(memory.tried)==c.size(grid):
+            break
         result=mesh(args.plans,args.train_count,2000 if args.budget is None else args.budget,
-                    args.seed+idx,priors)
+                    args.seed+idx,priors,memory)
         folder=c.HOME/("scout-"+result["plan"])
         folders.append(folder.name)
         curve.add(args.seed+idx,folder,result)
@@ -319,6 +343,8 @@ def main():
     root=c.HOME/("series-"+digest(folders))
     root.mkdir(exist_ok=True)
     save(root/"cumulative.json",dict(folders=folders,metrics=curve.rows))
+    save(root/"observed.json",dict(main=sorted(curve.hits),
+         additional=sorted(curve.additional-curve.hits),execution=False))
     print(root)
 
 

@@ -55,7 +55,12 @@ class RepeatTests(TestCase):
                    version=f.VERSION,axes=list(grid.items()),checksums=dict.fromkeys(plans,checksum)))
             dest=a.saved_price(root,2,budget=200)
             curves=json.loads((dest/"cumulative.json").read_text())
-            for curve in curves.values():
+            for year,curve in curves.items():
+                census=json.loads((dest/f"census-{year}.json").read_text())
+                self.assertEqual(census["eligible"],list(range(ids)))
+                self.assertEqual(census["missed"],[])
+                self.assertEqual(curve[-1]["coverage"],1)
+                self.assertEqual(curve[-1]["cumulative_random_hits"],ids)
                 self.assertEqual([v["seed"] for v in curve],[509,510])
                 self.assertEqual(curve[0]["cumulative_hits"],200)
                 self.assertEqual(curve[1]["cumulative_hits"],200+curve[1]["new_hits"])

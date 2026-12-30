@@ -1,6 +1,7 @@
 """Bounded multi-method search. Evaluators expose only training windows."""
 from collections import Counter, defaultdict
-from itertools import combinations
+from itertools import combinations, islice, chain
+from .scout_memory import Memory, stratum
 from math import sqrt
 import random
 from statistics import mean
@@ -10,10 +11,12 @@ from . import batches, coverage as c, strategy_lab as lab
 # Integer quotas per hundred unique configurations. Never eliminate a value.
 QUOTA=dict(cover=30,random=15,genetic=13,bayes=12,revisit=10,regime=10,
            diversity=5,hypothesis=5)
-VERSION="scout-2"
+VERSION="scout-3"
 
 
 def random_ids(rng,size,exclude,n):
+    if n==0:
+        return []
     if n>size-len(exclude):
         raise ValueError("sample_size")
     # Independent uniform sample without replacement, even on very large grids.
@@ -64,13 +67,19 @@ def learn_rules(ranked,configs):
     return sorted(rules,key=lambda p:-(hits[p]+1)/(counts[p]+4))[:32]
 
 
-def explore(grid,evaluate,budget,seed,priors=()):
+def explore(grid,evaluate,budget,seed,priors=(),memory=None):
     """Evaluate only new IDs. Proposal provenance survives overlap and fallback."""
     space=c.size(grid)
-    if (budget%100 or not 200<=budget<=100000 or budget>=space
+    if (budget%100 or not 200<=budget<=100000
             or not {"signal","policy","regime"}<=grid.keys()
             or any(type(i)!=int or not 0<=i<space for i in priors)):
         raise ValueError("search_bounds")
+    memory=memory or Memory()
+    seen=memory.tried
+    budget=min(budget,space-len(seen))
+    if not budget:
+        raise ValueError("exhausted")
+    allocation=memory.allocation(QUOTA,budget)
     rng=random.Random(seed)
     names=list(grid)
     design=batches.schedule(grid,3)["configurations"]
@@ -80,12 +89,21 @@ def explore(grid,evaluate,budget,seed,priors=()):
     nominations=defaultdict(set)
     offsets=Counter()
     waves=[]
-    # Reserve the full 30% for a nested one/two/three-way design first.
-    batch=budget//100
-    cap=min(design,QUOTA["cover"]*batch)
+    # Start with the nested design. Later rounds favour sparse cells.
+    batch=max(1,budget//100)
+    cap=min(design,allocation["cover"])
     single=batches.schedule(grid,1)["configurations"]
     double=batches.schedule(grid,2)["configurations"]
-    if cap==design:
+    if seen:
+        pool=random_ids(rng,space,seen,min(space-len(seen),4*allocation["cover"]))
+        # Balance the sample inside the batch as well as across repetitions.
+        cells=defaultdict(list)
+        for i in pool:
+            cells[stratum(c.config(grid,i))].append(i)
+        ordered=sorted(((memory.cells[cell]+j,i) for cell,ids in cells.items()
+                        for j,i in enumerate(ids)),key=lambda pair:pair[0])
+        reserved=[i for _,i in ordered[:allocation["cover"]]]
+    elif cap==design:
         reserved=list(batches.indices(grid,3,0,design))
     else:
         # Preserve single-axis changes when possible. Avoid always taking the
@@ -106,29 +124,31 @@ def explore(grid,evaluate,budget,seed,priors=()):
                 if accepted>=limit:
                     break
                 nominations[method].add(i)
-                if i in trace or i in new:
+                if i in seen or i in trace or i in new:
                     continue
                 new[i]=(method,parent)
                 accepted+=1
             if accepted<limit:
-                fill=random_ids(rng,space,trace.keys()|new.keys(),limit-accepted)
+                fill=random_ids(rng,space,seen|trace.keys()|new.keys(),limit-accepted)
                 offsets[method]+=len(fill)
                 for i in fill:
                     new[i]=("fallback",None)
-        observed=evaluate(sorted(new))
+        observed=evaluate(sorted(new)) if new else {}
         if new.keys()!=observed.keys():
             raise ValueError("incomplete_training")
         for i,(method,parent) in new.items():
-            score,profile=observed[i]
+            score,profile,*extra=observed[i]
+            info=extra[0] if extra else dict(recent=None,reward=0.)
             if score is not None:
                 scores[i]=score
                 profiles[i]=profile
-            trace[i]=dict(method=method,parent=parent,wave=wave,score=score)
+            trace[i]=dict(method=method,parent=parent,wave=wave,score=score,**info)
         waves.append(len(trace))
 
-    commit(dict(cover=(QUOTA["cover"]*batch,((i,None) for i in reserved)),
-                random=(QUOTA["random"]*batch,((i,None) for i in
-                        random_ids(rng,space,set(reserved),QUOTA["random"]*batch)))),0)
+    commit(dict(random=(allocation["random"],((i,None) for i in
+                        random_ids(rng,space,seen|set(reserved),allocation["random"]))),
+                cover=(allocation["cover"],((i,None) for i in reserved))),0)
+    neighbours=memory.neighbourhood(grid,rng)
     rounds=min(5,batch)
     for wave in range(1,rounds+1):
         ranked=sorted(scores,key=lambda i:(-scores[i],i))
@@ -144,12 +164,12 @@ def explore(grid,evaluate,budget,seed,priors=()):
             return dict(x,**{k:rng.choice(grid[k])})
 
         def add(method,items):
-            count=QUOTA[method]*batch
+            count=allocation[method]
             limit=count*wave//rounds-count*(wave-1)//rounds
             proposals[method]=(limit,items)
 
         def quota(k):
-            return 3*(QUOTA[k]*batch//rounds+1)
+            return 3*(allocation[k]//rounds+1)
 
         genetic=[]
         if len(elite)>=2:
@@ -158,7 +178,10 @@ def explore(grid,evaluate,budget,seed,priors=()):
                 x=mutate(
                     {k:configs[rng.choice((a,b))][k] for k in names},rng.choice(names))
                 genetic.append((c.index(grid,x),[a,b]))
-        add("genetic",genetic)
+        # Reserve half the genetic proposals for exhaustive local steps.
+        local=list(islice(((i,p) for i,p in neighbours if i not in seen and i not in trace),
+                          (allocation["genetic"]//rounds+1)//2))
+        add("genetic",chain(local,genetic))
 
         bayes=[]
         if len(ranked)>=2:
@@ -217,4 +240,4 @@ def explore(grid,evaluate,budget,seed,priors=()):
     if len(trace)!=budget:
         raise ValueError("quota")
     return trace,dict(waves=waves,design_size=design,design_attempted=len(reserved),
-                      fallback=dict(offsets)),nominations
+                      allocation=allocation,sparse=bool(seen),fallback=dict(offsets)),nominations
