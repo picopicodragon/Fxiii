@@ -213,7 +213,9 @@ def month(job):
     return label,"verified"
 
 
-def run(snapshot,executable,workers):
+def run(snapshot,executable,workers,prior_file=None):
+    from . import search_audit
+    priors=search_audit.prior_ids(prior_file,GRID)
     check_contract()
     frozen=snapshot.read_bytes()
     snap=json.loads(frozen)
@@ -246,6 +248,7 @@ def run(snapshot,executable,workers):
     if completed==len(jobs):
         from . import price_report
         price_report.write(folder,snap)
+        search_audit.price(folder,snap,priors=priors)
     return folder
 
 
@@ -253,5 +256,6 @@ if __name__=="__main__":
     cli=argparse.ArgumentParser()
     cli.add_argument("executable",type=Path)
     cli.add_argument("--workers",type=int,choices=range(1,5),default=2)
+    cli.add_argument("--priors",type=Path)
     args=cli.parse_args()
-    run(mt.ROOT/"phase1-2010-15"/"frozen.json",args.executable.resolve(strict=True),args.workers)
+    run(mt.ROOT/"phase1-2010-15"/"frozen.json",args.executable.resolve(strict=True),args.workers,args.priors)
