@@ -42,18 +42,18 @@ def thesis_reason(r,contexts,moods,now):
 def partial_exit_reason(p,t,net,peak,declines):
     risk=p['risk']; arm=p['arm']; held=t-p['entry_at']
     if net<=-risk: return 'common_stop'
-    if t>=p['deadline']: return 'time_limit'
+    if p['deadline'] is not None and t>=p['deadline']: return 'time_limit'
     if arm=='THESIS' and p['thesis_at'] is not None and t>p['thesis_at']: return 'thesis_invalidated'
     if arm=='TRAIL' and peak>=risk and peak-net>=risk/2: return 'trailing_profit'
     if arm=='TARGET' and net>=1.5*risk: return 'profit_target'
-    limit=max(180,min(1800,(p['deadline']-p['entry_at'])/3))
+    limit=1800 if p['deadline'] is None else max(180,min(1800,(p['deadline']-p['entry_at'])/3))
     if arm=='STAGNATION' and held>=limit and peak<.25*risk: return 'stagnation'
     if arm=='EXHAUSTION' and declines>=2 and peak>=.75*risk and peak-net>=.35*risk: return 'exhaustion'
     if arm=='REVERSAL' and declines>=2 and peak-net>=.75*risk: return 'reversal'
     if arm=='ADAPTIVE':
         if p['regime']=='trend' and peak>=risk and peak-net>=.75*risk: return 'adaptive_trend_trail'
         if p['regime']=='range' and net>=risk: return 'adaptive_range_target'
-        if p['regime']=='mixed' and held>=limit: return 'adaptive_mixed_time'
+        if p['deadline'] is not None and p['regime']=='mixed' and held>=limit: return 'adaptive_mixed_time'
     if arm=='PARTIAL' and p['part_at'] is not None and peak-net>=risk/2: return 'partial_remainder_trail'
     if arm=='BREAKEVEN' and peak>=risk and net<=0: return 'breakeven_trigger'
     return None
