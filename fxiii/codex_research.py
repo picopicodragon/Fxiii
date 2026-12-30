@@ -80,11 +80,45 @@ def review(folder):
                 folds=output,execution=False,independent=False)
 
 
-def packet(home,series=None,forward=None):
+def dynamic_review(folder):
+    from .dynamic_l2 import digest_file
+    summary=read(folder/"summary.json")
+    plan=folder.parent/"plan.json"
+    if (summary["execution"] is not False or summary["dispatch"] is not False
+            or summary["plan"]!=digest_file(plan)
+            or summary["trace"]!=digest_file(folder/"decisions.jsonl.gz")):
+        raise ValueError("changed_dynamic_result")
+    settings=read(plan)
+    if settings["spec"]["hypothesis"]!=summary["hypothesis"]:
+        raise ValueError("different_hypothesis")
+    primary=summary["accounts"][summary["primary"]]
+    challenges=[]
+    if not primary["counts"].get("filled"):
+        challenges.append("no_fills")
+    if not primary["eligible_for_comparison"]:
+        challenges.append("missing_execution_path")
+    if primary["stress3_jpy"]<=0:
+        challenges.append("stress_not_positive")
+    if primary["after_best_month"]<=0:
+        challenges.append("best_month_dependence")
+    for name in ("fixed","random","pass"):
+        delta=summary["advantage"].get(name)
+        if not delta or min(delta["net"],delta["stress"])<=0:
+            challenges.append("no_confirmed_edge_over_"+name)
+    return dict(summary=summary,sha256=digest_file(folder/"summary.json"),
+                challenges=challenges,candidates=settings["candidates"],execution=False)
+
+
+def packet(home,series=None,forward=None,dynamic=None):
     notes=notebook(home)
     linked={x["parent"] for x in notes}
     packet=dict(notes=notes,open_items=[x["id"] for x in notes if x["id"] not in linked],
                 execution=False,dispatch=False)
+    if dynamic:
+        result=dynamic_review(dynamic)
+        if not any(x["id"]==result["summary"]["hypothesis"] and x["kind"]=="hypothesis" for x in notes):
+            raise ValueError("missing_hypothesis")
+        packet["dynamic"]=result
     if series:
         packet["search"]=review(series)
     if forward:
@@ -101,16 +135,17 @@ def main():
     cli.add_argument("--parent")
     cli.add_argument("--series",type=Path)
     cli.add_argument("--forward",type=Path)
+    cli.add_argument("--dynamic",type=Path)
     args=cli.parse_args()
     home=c.HOME/"codex"
     if args.record:
-        if not args.fields or args.series or args.forward:
+        if not args.fields or args.series or args.forward or args.dynamic:
             cli.error("record requires --fields only, plus optional --parent")
         print(append(home,args.record,read(args.fields),args.parent))
     elif args.parent or args.fields:
         cli.error("missing --record")
     else:
-        data=packet(home,args.series,args.forward)
+        data=packet(home,args.series,args.forward,args.dynamic)
         home.mkdir(parents=True,exist_ok=True)
         path=home/("review-"+sha256(c.core.encode(data).encode()).hexdigest()+".json")
         if not path.exists():
