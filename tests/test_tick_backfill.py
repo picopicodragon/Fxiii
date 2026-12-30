@@ -11,12 +11,13 @@ from fxiii import tick_backfill as t
 
 class TickSchedule(TestCase):
     def setUp(self):
+        # Cleanups run in reverse: close attached SQLite files before the directory.
+        self.root=Path(self.enterContext(TemporaryDirectory()))
         self.db=sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         self.db.executescript(t.h.SCHEMA)
         self.now=1000
         self.enterContext(patch.object(t,"time",Mock(time=lambda:self.now,sleep=Mock(side_effect=self.advance))))
-        self.root=Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(t.h,"ROOT",self.root))
         self.enterContext(patch.object(t.shutil,"disk_usage",return_value=Mock(free=200*1024**3)))
 
