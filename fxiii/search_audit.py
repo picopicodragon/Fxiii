@@ -11,7 +11,7 @@ import random
 import tempfile
 
 from . import coverage as c, fast_price as fast, scout
-from . import history_periods as hp
+from . import history_periods as hp, repetitions
 
 # Each point is (fee-adjusted value, stressed value, drawdown cost, filled, gap).
 # Do not infer profit from non-executable rows, nor replace missing paths by wins.
@@ -72,7 +72,7 @@ def summarize(space,trace,design,nominated,results,audit,truth):
     revived=negative&found
     report=dict(space=space,unique=len(main),remaining=space-len(main),
         unsearched_fraction=1-len(main)/space,methods=stats,proposal_overlap=overlap,
-        marginal=marginal,design=design,hits=len(found),revivals=len(revived),
+        marginal=marginal,design=design,hits=len(found),hit_ids=sorted(found),revivals=len(revived),
         negative_parent_trials=len(negative),revival_rate=ratio(len(revived),len(negative)),
         audit=dict(n=len(audit),hits=audit_hits,hit_rate=ratio(audit_hits,len(audit)),
                    usable=audit_usable,rate_usable=ratio(audit_hits,audit_usable),ids=audit),
@@ -108,6 +108,13 @@ def trial(folder,plan,grid,train,validate,reference=None):
     space=c.size(grid)
     folder.mkdir(parents=True,exist_ok=True)
     save(folder/"plan.json",plan)
+    completed=folder/"summary.json"
+    if completed.exists():
+        prior=json.loads(completed.read_text(encoding="utf-8"))
+        if (prior["lock"]!=sha256((folder/"locked.json").read_bytes()).hexdigest() or prior["plan"]!=digest(plan)
+                or prior["scores_sha256"]!=sha256((folder/"scores.json").read_bytes()).hexdigest()):
+            raise ValueError("changed_results")
+        return prior
     trace,design,nominations=scout.explore(grid,train,budget,seed,plan["priors"])
     audit=scout.random_ids(random.Random(f"blind-{seed}"),space,set(trace),min(space-budget,budget//20))
     locked=dict(proposals=trace,audit=audit,design=design,
@@ -127,6 +134,7 @@ def trial(folder,plan,grid,train,validate,reference=None):
     summary.update(lock=digest(locked),plan=digest(plan),external_priors=bool(plan["priors"]))
     summary["leader_configs"]=[c.config(grid,i) for i in summary["leaders"]]
     save(folder/"scores.json",results)
+    summary["scores_sha256"]=digest(results)
     save(folder/"summary.json",summary)
     return summary
 
@@ -136,19 +144,37 @@ def price_point(record):
     return round(net,2),round(shock,2),dd*c.t.INITIAL,n,a+b+d
 
 
-def price(folder,snap,budget=13000,seed=509,priors=()):
+def saved_price(folder,runs,budget=13000,seed=509,priors=()):
+    """No native executable, raw price data or coverage ledger required."""
+    from . import batches
+    data=json.loads((folder/"complete.json").read_text(encoding="utf-8"))
+    snap=data["snapshot"]
+    if (data["version"]!=fast.VERSION or data["axes"]!=json.loads(json.dumps(list(fast.GRID.items())))
+            or set(snap["ids"])!=set(batches.page(fast.GRID,3,1))
+            or set(data["checksums"])!=set(snap["plans"])):
+        raise ValueError("incompatible_snapshot")
+    return price(folder,snap,budget,seed,priors,runs,data["checksums"])
+
+
+def price(folder,snap,budget=13000,seed=509,priors=(),runs=1,checksums=None):
     """Chronological replay of search decisions over the verified exhaustive table."""
+    if repetitions.choose_runs(runs)==0:
+        return None
     labels=list(snap["plans"])
     if labels!=hp.range_of("201001","201512"):
         raise ValueError("periods")
     hashes={}
     for label,name in snap["plans"].items():
-        fast.verify_plan(label,name,snap["key"])
+        if checksums is None:
+            fast.verify_plan(label,name,snap["key"])
         hashes[label]=fast.verified(folder/label,name,len(snap["ids"]))["sha256"]
-    meta=dict(version=scout.VERSION,kind="price",seed=seed,budget=budget,priors=list(priors),
+    if checksums is not None and hashes!=checksums:
+        raise ValueError("changed_results")
+    meta=dict(version=scout.VERSION,kind="price",budget=budget,priors=list(priors),
               hashes=hashes,axes=list(fast.GRID.items()),execution=False)
-    root=folder/("scout-"+digest(meta))
-    folds={}
+    root=folder/("series-"+digest(dict(meta,seed=seed,runs=runs)))
+    root.mkdir(exist_ok=True)
+    curves={year:repetitions.Curve() for year in ("2013","2014","2015")}
     with ExitStack() as stack:
         tables={}
         for p in labels:
@@ -158,19 +184,33 @@ def price(folder,snap,budget=13000,seed=509,priors=()):
         def series(i,periods):
             return [price_point(fast.RECORD.unpack_from(tables[p],fast.RECORD.size*i)) for p in periods]
 
-        for year in ("2013","2014","2015"):
-            train=[p for p in labels if p[:4]<year]
-            test=[p for p in labels if p[:4]==year]
-            def training_rows(ids):
-                return {i:training(series(i,train)) for i in ids}
-            def evaluate(ids):
-                return {i:outcome(series(i,test)) for i in ids}
-            def truth():
-                return {i for i in range(fast.TOTAL) if outcome(series(i,test))["hit"]}
-            plan=dict(meta,train=train,validation=test)
-            folds[year]=trial(root/year,plan,fast.GRID,training_rows,evaluate,truth)
-            print(year,"search_audit_complete",flush=True)
-    save(root/"folds.json",folds)
+        references={}
+        def truth(year,test):
+            if year not in references:
+                references[year]={i for i in range(fast.TOTAL) if outcome(series(i,test))["hit"]}
+            return references[year]
+        for idx in range(runs):
+            current=dict(meta,seed=seed+idx)
+            dest=folder/("scout-"+digest(current))
+            folds={}
+            for year,curve in curves.items():
+                train=[p for p in labels if p[:4]<year]
+                test=[p for p in labels if p[:4]==year]
+                def training_rows(ids):
+                    return {i:training(series(i,train)) for i in ids}
+                def evaluate(ids):
+                    return {i:outcome(series(i,test)) for i in ids}
+                plan=dict(current,train=train,validation=test)
+                folds[year]=trial(dest/year,plan,fast.GRID,training_rows,evaluate,lambda:truth(year,test))
+                curve.add(seed+idx,dest/year,folds[year])
+            save(dest/"folds.json",folds)
+            save(root/f"run-{idx+1}.json",dict(folder=dest.name,seed=seed+idx,
+                 metrics={k:v.rows[-1] for k,v in curves.items()}))
+            print("search",idx+1,runs,flush=True)
+    save(root/"cumulative.json",{year:curve.rows for year,curve in curves.items()})
+    if runs==1:
+        save(dest/"cumulative.json",{year:curve.rows for year,curve in curves.items()})
+        return dest
     return root
 
 
@@ -245,15 +285,41 @@ def prior_ids(path,grid):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("--budget",type=int,default=2000)
+    parser.add_argument("--budget",type=int)
     parser.add_argument("--seed",type=int,default=509)
     parser.add_argument("--priors",type=Path)
-    parser.add_argument("--train-count",type=int,required=True)
-    parser.add_argument("plans",nargs="+")
+    parser.add_argument("--train-count",type=int)
+    parser.add_argument("--price",type=Path)
+    parser.add_argument("--runs",type=int)
+    parser.add_argument("plans",nargs="*")
     args=parser.parse_args()
+    if args.price is not None:
+        if args.plans or args.train_count is not None:
+            parser.error("--price excludes mesh plans")
+    elif not args.plans or args.train_count is None:
+        parser.error("--price or mesh plans with --train-count required")
+    runs=repetitions.choose_runs(args.runs)
+    if not runs:
+        return
+    if args.price is not None:
+        print(saved_price(args.price,runs,13000 if args.budget is None else args.budget,
+                          args.seed,prior_ids(args.priors,fast.GRID)))
+        return
     grid=mesh_windows(args.plans,args.train_count)
-    result=mesh(args.plans,args.train_count,args.budget,args.seed,prior_ids(args.priors,grid))
-    print(c.HOME/("scout-"+result["plan"])/"summary.json")
+    priors=prior_ids(args.priors,grid)
+    curve=repetitions.Curve()
+    folders=[]
+    for idx in range(runs):
+        result=mesh(args.plans,args.train_count,2000 if args.budget is None else args.budget,
+                    args.seed+idx,priors)
+        folder=c.HOME/("scout-"+result["plan"])
+        folders.append(folder.name)
+        curve.add(args.seed+idx,folder,result)
+        print("search",idx+1,runs,flush=True)
+    root=c.HOME/("series-"+digest(folders))
+    root.mkdir(exist_ok=True)
+    save(root/"cumulative.json",dict(folders=folders,metrics=curve.rows))
+    print(root)
 
 
 if __name__=="__main__":

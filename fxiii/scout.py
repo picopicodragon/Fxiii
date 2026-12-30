@@ -10,7 +10,7 @@ from . import batches, coverage as c, strategy_lab as lab
 # Integer quotas per hundred unique configurations. Never eliminate a value.
 QUOTA=dict(cover=30,random=15,genetic=13,bayes=12,revisit=10,regime=10,
            diversity=5,hypothesis=5)
-VERSION="scout-1"
+VERSION="scout-2"
 
 
 def random_ids(rng,size,exclude,n):

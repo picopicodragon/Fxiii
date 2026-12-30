@@ -213,9 +213,8 @@ def month(job):
     return label,"verified"
 
 
-def run(snapshot,executable,workers,prior_file=None):
-    from . import search_audit
-    priors=search_audit.prior_ids(prior_file,GRID)
+def run(snapshot,executable,workers):
+    """Compute only. No discovery or repeated evaluation of saved months."""
     check_contract()
     frozen=snapshot.read_bytes()
     snap=json.loads(frozen)
@@ -248,14 +247,38 @@ def run(snapshot,executable,workers,prior_file=None):
     if completed==len(jobs):
         from . import price_report
         price_report.write(folder,snap)
-        search_audit.price(folder,snap,priors=priors)
-    return folder
+        manifest=dict(version=VERSION,snapshot=snap,axes=list(GRID.items()),
+                      checksums={label:verified(folder/label,name,len(ids))["sha256"]
+                                 for label,name in snap["plans"].items()})
+        dest=folder/"complete.json"
+        data=c.core.encode(manifest)
+        if dest.exists():
+            if dest.read_text(encoding="utf-8")!=data:
+                raise ValueError("changed_manifest")
+        else:
+            with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                path=Path(tmp)/"complete.json"
+                path.write_text(data,encoding="utf-8")
+                path.rename(dest)
+        return folder
+    return None
 
 
-if __name__=="__main__":
+def main():
+    from . import search_audit, repetitions
     cli=argparse.ArgumentParser()
     cli.add_argument("executable",type=Path)
     cli.add_argument("--workers",type=int,choices=range(1,5),default=2)
     cli.add_argument("--priors",type=Path)
+    cli.add_argument("--runs",type=int)
+    cli.add_argument("--seed",type=int,default=509)
     args=cli.parse_args()
-    run(mt.ROOT/"phase1-2010-15"/"frozen.json",args.executable.resolve(strict=True),args.workers,args.priors)
+    runs=repetitions.choose_runs(args.runs)
+    priors=search_audit.prior_ids(args.priors,GRID) if runs else []
+    folder=run(mt.ROOT/"phase1-2010-15"/"frozen.json",args.executable.resolve(strict=True),args.workers)
+    if folder is not None and runs:
+        print(search_audit.saved_price(folder,runs,seed=args.seed,priors=priors))
+
+
+if __name__=="__main__":
+    main()
