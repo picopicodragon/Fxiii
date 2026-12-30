@@ -116,6 +116,7 @@ class Study:
         self.rules=None
         self.model=None
         self.monitor=Counter()
+        self.availability=defaultdict(Counter)
         self.last=None
         self.last_valid=Counter()
         self.q_played=None
@@ -267,6 +268,22 @@ class Study:
                 name=self.tuning["selected"] if self.tuning else "combined"
                 row=decisions[name][1][i] if name!="pass" else dict(state="waiting",offered=False)
                 self.diagnose(at,i,f,y,inputs[i],row)
+        if validate:
+            for i,x in self.panel.items():
+                if i in orders:
+                    status=shadows[i]["status"]
+                elif x["session"] not in (-1,clock//28800%3):
+                    status="session"
+                elif not fs:
+                    status="no_market"
+                elif "volume_tf" in x and not any(
+                        f.get("tick_ratios",{}).get(x["volume_tf"]) is not None for f in fs.values()):
+                    status="volume_missing"
+                elif not any(x["regime"] in ("all",f["regime"]) for f in fs.values()):
+                    status="regime"
+                else:
+                    status="no_signal_or_rank"
+                self.availability[i][status]+=1
         self.monitor["no_proposal"]+=len(self.panel)-len(orders)
         record=dict(at=at,period=period,unavailable=sorted(self.panel.keys()-orders.keys()),phase="validation" if validate else
                     "tuning" if tuning else "training" if trainable else "purge",market=market,inputs=inputs,shadows=shadows)
@@ -322,6 +339,6 @@ class Study:
             rules=self.rules,tests=tests,rule_tests=self.trials,training=self.seen,
             trees="fitted" if self.model else "insufficient" if self.cfg["trees"] else "disabled",
             importance=self.model.importance if self.model else {},
-            support=self.monitor,relationships=dict(self.pairs),suitability=dict(self.contexts),
+            support=self.monitor,availability=dict(self.availability),relationships=dict(self.pairs),suitability=dict(self.contexts),
             anomalies=dict(self.metrics),cases=dict(self.examples),execution=False,dispatch=False,
             independent=False,total_net=None)

@@ -75,6 +75,7 @@ def prospective(folder,settings,summary,db,market,now):
         keys[key].append(i)
     market_state=m.Market()
     result=defaultdict(Counter)
+    individual=defaultdict(Counter)
     rules=settings["meta"]["rules"]
     stats=Counter()
     last=None
@@ -86,7 +87,7 @@ def prospective(folder,settings,summary,db,market,now):
         ORDER BY p.hour,p.id""",(after,now)):
         if key not in keys:
             continue
-        if status!="filled" or not settled or settled>now or net is None or stress is None:
+        if status!="filled" or not settled or not known<=settled<=now or net is None or stress is None:
             stats[status if status!="filled" else "unresolved"]+=1
             continue
         if h!=last:
@@ -113,17 +114,24 @@ def prospective(folder,settings,summary,db,market,now):
                 continue
             supported=[(rule,a) for rule,a in conditions if all(f.get(k) is not None for k in rule)]
             stats["unsupported_inputs"]+=len(conditions)-len(supported)
-            if not supported:
-                continue
+            # Evaluate each fully observed hypothesis apart from the combined filter.
+            for j,(rule,action) in enumerate(conditions):
+                if any(f.get(k) is None for k in rule):
+                    continue
+                hit=m.matches(rule,f)
+                w=float(hit) if action=="use" else (0. if action=="stop" else .5) if hit else 1.
+                individual[f"{i}/{j}"].update(n=1,hits=int(hit),net=net*w,delta=net*(w-1),
+                                              stress_delta=stress*(w-1))
             actions={a for rule,a in supported if m.matches(rule,f)}
             if len(supported)!=len(conditions):
                 stats["partial_rules"]+=1
                 continue
-            weight=0 if "stop" in actions or "use" not in actions else .5 if "reduce" in actions else 1.
+            allow=not any(a=="use" for _,a in supported) or "use" in actions
+            weight=0 if "stop" in actions or not allow else .5 if "reduce" in actions else 1.
             result[i].update(n=1,used=int(weight>0),base=net,filtered=weight*net,
                              stress=weight*stress,delta=(weight-1)*net)
     return dict(state="rule_shadow_only",after=after,by_candidate=dict(result),
-                incompatible=excluded,coverage=stats,execution=False,dispatch=False)
+                individual=dict(individual),incompatible=excluded,coverage=stats,execution=False,dispatch=False)
 
 
 def forward_check(folder,summary,path):

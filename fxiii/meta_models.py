@@ -56,7 +56,8 @@ class Market:
             def delta(a,k):
                 return t.sign(a-prev[k]) if prev and prev[k] is not None and a is not None else None
             side=t.sign(f["slow"])
-            out[s]=dict(regime=int(f["regime"]=="trend"),session=clock//28800%3,
+            out[s]=dict(frames=f.get("mt4"),tick_ratios=f.get("tick_ratios"),
+                price=f["price"],regime=int(f["regime"]=="trend"),session=clock//28800%3,
                 weekday=(clock//DAY+3)%7,hour=clock//3600%24,
                 atr_bp=atr,fast=f["fast"],slow=f["slow"],relative=rel,volume_ratio=v,
                 volume=None if v is None else int(v>1.5)-int(v<.7),
@@ -126,7 +127,7 @@ class Windows:
         for days,q in self.queues.items():
             total=self.totals[days]
             if y is not None:
-                day=row["at"]//DAY
+                day=mt.broker_time(row["at"])//DAY
                 total["days"]+=int(not total[day])
                 total[day]+=1
             total.update(contribution)
@@ -141,7 +142,7 @@ class Windows:
             while q and q[0][0]<start:
                 stamp,x=q.popleft()
                 if x["n"]:
-                    day=stamp//DAY
+                    day=mt.broker_time(stamp)//DAY
                     r[day]-=1
                     if not r[day]:
                         del r[day]
@@ -179,7 +180,7 @@ def mine(rows,depth):
         for size in range(1,depth+1):
             for terms in combinations(atoms,size):
                 day=buckets[terms]
-                day[at//DAY]+=y
+                day[mt.broker_time(at)//DAY]+=y
                 day[-1]+=1
     return buckets
 

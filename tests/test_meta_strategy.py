@@ -154,6 +154,16 @@ class Management(TestCase):
                 report=meta_review.prospective(folder,settings,summary,db,db,at+7200)
             self.assertEqual(report["incompatible"],[2])
             self.assertEqual(report["by_candidate"][1]["used"],1)
+            self.assertEqual(report["individual"]["1/0"]["hits"],1)
+            settings["meta"]["rules"]=[dict(id=1,when=dict(side=-1),action="stop")]
+            with patch.object(link,"features",return_value=frame(at)[1]):
+                shadow=meta_review.prospective(folder,settings,summary,db,db,at+7200)
+            self.assertEqual(shadow["by_candidate"][1]["filtered"],3)
+            settings["meta"]["rules"].append(dict(id=1,when=dict(volume=1),action="use"))
+            with patch.object(link,"features",return_value=frame(at)[1]):
+                subset=meta_review.prospective(folder,settings,summary,db,db,at+7200)
+            self.assertFalse(subset["by_candidate"])
+            self.assertEqual(subset["individual"]["1/0"]["n"],1)
             self.assertFalse(report["execution"])
 
     def test_maturity_gap_and_ageing(self):

@@ -1,7 +1,7 @@
 """Stateful, research-only allocation policies. No external clients."""
 from collections import Counter, defaultdict
 from itertools import product
-from math import floor, isfinite, log, sqrt
+from math import floor, log, sqrt
 from statistics import fmean
 
 from . import meta_models as m, three_layer as t
@@ -171,8 +171,11 @@ class Policy:
                 ready=ready and signal["last_valid"]>self.stops[i]
             state=transition(prev,since,at,ready,edge,alarm,self.pause)
             if state!=prev:
-                if prev=="alert" and state=="normal":
+                if state in ("trial","normal") and prev not in ("trial","normal"):
                     self.life[i]["start"]=at
+                    if i in self.stops:
+                        self.life[i]["restart_hours"]+=(at-self.stops[i])/3600
+                        self.life[i]["restarts"]+=1
                 self.transitions[prev+"->"+state]+=1
                 if prev in ("trial","normal") and state not in ("trial","normal"):
                     duration=(at-self.life[i]["start"])/3600
@@ -181,8 +184,6 @@ class Policy:
                     self.life[i]["episodes"]+=1
                 if state=="normal":
                     self.stops.pop(i,None)
-                if state=="trial":
-                    self.life[i]["start"]=at
                 if state=="stopped":
                     self.stops[i]=at
                 since=at
@@ -270,6 +271,9 @@ class Policy:
             used=i==pick and bool(legs)
             good=trial["stress_bp"]>0
             self.audit["robust"]+=int(good)
+            if good and not row["offered"]:
+                blocked="alarm" if row["alarm"] else "sample" if not row["ready"] else state
+                self.audit["missed_by_"+blocked]+=1
             self.audit["offered"]+=int(good and row["offered"])
             self.audit["selected"]+=int(good and used)
             if used and value<0 and row["previous"] in ("alert","normal"):
