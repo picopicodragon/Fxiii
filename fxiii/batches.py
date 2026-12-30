@@ -75,6 +75,13 @@ def existing(db,ids):
         yield from db.execute(f"SELECT i,status FROM results WHERE i IN ({marks})",part)
 
 
+def worker_home(path):
+    # Windows starts a fresh interpreter. Pin the same plan directory on all OSes.
+    c.HOME=path
+    c.load_plan.cache_clear()
+    c.inputs.cache_clear()
+
+
 def execute(name,ids,workers):
     if not 1<=workers<=4 or not 1<=len(ids)<=10000:
         raise ValueError("bounds")
@@ -82,7 +89,7 @@ def execute(name,ids,workers):
         todo=sorted(set(ids)-dict(existing(db,ids)).keys())
         # Neighbouring mixed-radix IDs share the more expensive selection step.
         if todo:
-            with ProcessPoolExecutor(max_workers=workers) as pool:
+            with ProcessPoolExecutor(max_workers=workers,initializer=worker_home,initargs=(c.HOME,)) as pool:
                 jobs=((name,todo[i:i+64]) for i in range(0,len(todo),64))
                 for rows in pool.map(c.chunk,jobs):
                     with db:
