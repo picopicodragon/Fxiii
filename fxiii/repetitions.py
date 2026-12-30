@@ -1,8 +1,17 @@
 """Interactive selection and cumulative metrics for independent search seeds."""
 from pathlib import Path
 import json
+import sys
 
 DEFAULT_RUNS=20
+
+
+def message(stream,japanese,english):
+    try:
+        japanese.encode(getattr(stream,"encoding",None) or "ascii")
+    except UnicodeEncodeError:
+        return english
+    return japanese
 
 
 def choose_runs(value=None):
@@ -12,9 +21,12 @@ def choose_runs(value=None):
         return value
     while True:
         try:
-            raw=input(f"戦略探索を何回実施しますか？ [Enter={DEFAULT_RUNS}回、0=探索なし] ").strip()
+            raw=input(message(sys.stdout,
+                f"戦略探索を何回実施しますか？ [Enter={DEFAULT_RUNS}回、0=探索なし] ",
+                f"Search runs [Enter={DEFAULT_RUNS}, 0=skip]: ")).strip()
         except EOFError:
-            raise SystemExit("回数未指定。無人実行は --runs で回数を指定してください。") from None
+            raise SystemExit(message(sys.stderr,"回数未指定。無人実行は --runs で回数を指定してください。",
+                                     "Specify --runs for unattended execution.")) from None
         if not raw:
             return DEFAULT_RUNS
         if raw.isascii() and raw.isdecimal():
@@ -22,7 +34,7 @@ def choose_runs(value=None):
                 return int(raw)
             except ValueError:
                 pass
-        print("0以上の整数を入力してください。")
+        print(message(sys.stdout,"0以上の整数を入力してください。","Enter a nonnegative integer."))
 
 
 class Curve:

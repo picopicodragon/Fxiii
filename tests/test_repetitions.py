@@ -8,6 +8,11 @@ from fxiii import repetitions as r, fast_price as f, search_audit as a
 
 
 class RepeatTests(TestCase):
+    def test_encoding(self):
+        from types import SimpleNamespace
+        self.assertEqual(r.message(SimpleNamespace(encoding="cp1252"),"回数","runs"),"runs")
+        self.assertEqual(r.message(SimpleNamespace(encoding="utf-8"),"回数","runs"),"回数")
+
     def test_prompt(self):
         with patch("builtins.input",return_value=""):
             self.assertEqual(r.choose_runs(),20)
