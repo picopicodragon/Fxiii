@@ -121,6 +121,16 @@ class Management(TestCase):
                 data=[json.loads(line) for line in f]
             self.assertEqual({r["phase"] for r in data},{"training","tuning","validation"})
             self.assertFalse(report["independent"])
+            mined=meta_review.archived_hypotheses(out,result["summary"])
+            self.assertTrue(mined["used_period"])
+            self.assertFalse(mined["independent"])
+            self.assertEqual(mined["observed"][FIRST],14)
+            shard=d.run(d.seal(dict(spec,meta=dict(cfg,offset=10)),home),home)
+            merged=meta_review.combine([out,shard])
+            self.assertEqual(merged["grid"],20)
+            self.assertFalse(merged["complete"])
+            with self.assertRaises(ValueError):
+                meta_review.combine([out,out])
             (out/"meta.jsonl.gz").write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 book.packet(home/"codex",dynamic=out)

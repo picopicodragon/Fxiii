@@ -169,7 +169,13 @@ def main():
     cli.add_argument("--series",type=Path)
     cli.add_argument("--forward",type=Path)
     cli.add_argument("--dynamic",type=Path)
+    cli.add_argument("--mine-archive",action="store_true")
+    cli.add_argument("--meta-shards",type=Path,nargs="+")
     args=cli.parse_args()
+    if args.meta_shards and (not args.dynamic or args.record):
+        cli.error("--meta-shards requires --dynamic")
+    if args.mine_archive and (not args.dynamic or args.record):
+        cli.error("--mine-archive requires --dynamic")
     home=c.HOME/"codex"
     if args.record:
         if not args.fields or args.series or args.forward or args.dynamic:
@@ -179,6 +185,12 @@ def main():
         cli.error("missing --record")
     else:
         data=packet(home,args.series,args.forward,args.dynamic)
+        if args.meta_shards:
+            from .meta_review import combine
+            data["management"]=combine([args.dynamic,*args.meta_shards])
+        if args.mine_archive:
+            from .meta_review import archived_hypotheses
+            data["archived"]=archived_hypotheses(args.dynamic,data["dynamic"]["summary"])
         home.mkdir(parents=True,exist_ok=True)
         path=home/("review-"+sha256(c.core.encode(data).encode()).hexdigest()+".json")
         if not path.exists():
