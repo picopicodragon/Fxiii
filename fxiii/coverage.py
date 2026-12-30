@@ -83,7 +83,13 @@ def inventory(root):
 
 def prepared(frames):
     # Previous hours only. Learned policies use the same reference BRACKET labels.
-    past=defaultdict(lambda:deque(maxlen=72))
+    for _ in chronological(frames,defaultdict(lambda:deque(maxlen=72))):
+        pass
+    return frames
+
+
+def chronological(frames,past):
+    # The caller consumes the current decision before any current labels exist.
     for at,fs,rows in frames:
         for s,f in fs.items():
             buy,sell=(past[s,1,"all",b] for b in ("follow","fade"))
@@ -92,6 +98,7 @@ def prepared(frames):
             for d in (1,-1):
                 for scope in ("all",f["regime"]):
                     f["scores"][d,scope]={b:tuple(past[s,d,scope,b]) for b in t.BOOKS}
+        yield at,fs,rows
         for s,f in fs.items():
             for d in (1,-1):
                 for wait in (False,True):
@@ -101,7 +108,6 @@ def prepared(frames):
                     for side,b in ((d,"follow"),(-d,"fade")):
                         for scope in ("all",f["regime"]):
                             past[s,side,scope,("wait_" if wait else "")+b].append(v-lab.FEE)
-    return frames
 
 
 def choose(at,fs,c):

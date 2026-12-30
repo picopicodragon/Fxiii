@@ -1,0 +1,179 @@
+"""Manual two-step dynamic replay over frozen MT4 study plans."""
+import argparse
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+import gzip
+from hashlib import sha256
+import json
+import random
+from pathlib import Path
+import tempfile
+
+from . import coverage as c, codex_research as book, fast_price, history_periods
+from . import mt4_bars as mt, switching as sw
+
+VERSION="dynamic-1"
+
+
+def encode(x):
+    return c.core.encode(x).encode()
+
+
+def fingerprint():
+    from . import history_volume, market_feed
+    modules=(sw,c,c.t,c.lab,c.t.cap,mt,fast_price,history_volume,market_feed,history_periods)
+    return sha256(Path(__file__).read_bytes()+b"".join(
+        Path(m.__file__).read_bytes() for m in modules)).hexdigest()
+
+
+def digest_file(path):
+    with path.open("rb") as f:
+        return file_digest(f)
+
+
+def file_digest(f):
+    h=sha256()
+    for chunk in iter(lambda:f.read(1<<20),b""):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+def check(spec,notes):
+    if set(spec)-{"sample"}!={"plans","validation","ids","fixed","seed","hypothesis"}:
+        raise ValueError("experiment_fields")
+    plans=spec["plans"]
+    if not isinstance(plans,dict) or not plans:
+        raise ValueError("months")
+    labels=sorted(plans)
+    split=spec["validation"]
+    if labels!=history_periods.range_of(labels[0],labels[-1]) or split not in labels[1:]:
+        raise ValueError("contiguous_train_validation")
+    note=next((v for v in notes if v["id"]==spec["hypothesis"] and v["kind"]=="hypothesis"),None)
+    if not note:
+        raise ValueError("missing_hypothesis")
+    def date(t):
+        return datetime.fromtimestamp(t,timezone.utc).date().isoformat()
+    start=date(mt.period_range(labels[0])[0])
+    boundary=date(mt.period_range(split)[0])
+    end=date(mt.period_range(labels[-1])[1])
+    if (note["fields"]["train"]!=start+"/"+boundary or
+            note["fields"]["validation"]!=boundary+"/"+end):
+        raise ValueError("hypothesis_periods")
+
+    signature=None
+    for label in labels:
+        p=c.load_plan(plans[label])
+        src=p["source"]
+        volume=src.get("volume")
+        scope=src.get("volume_scope","exact")
+        grid=fast_price.GRID
+        if volume:
+            grid=dict(grid,volume_tf=tuple(mt.SECONDS),volume_filter=("control","above_median"))
+        current=(src["dataset"],volume,scope)
+        if (p["kind"]!="mt4" or p["execution"] is not False or p["cost"]!=sw.FEE
+                or p["limits"]!=c.t.cap.LIMITS or src["period"]!=label
+                or p["axes"]!=json.loads(encode(list(grid.items())))
+                or scope not in ("exact","interval") or signature and current!=signature):
+            raise ValueError("inconsistent_plan")
+        signature=current
+        mt.guard_window(src["dataset"],*mt.period_range(label))
+    ids=spec["ids"]
+    if (not isinstance(ids,list) or not 2<=len(ids)<=512
+            or any(type(i) is not int or not 0<=i<c.size(grid) for i in ids)
+            or len(ids)!=len(set(ids)) or type(spec["fixed"]) is not int
+            or spec["fixed"] not in ids or type(spec["seed"]) is not int):
+        raise ValueError("candidate_panel")
+    extra=spec.get("sample",0)
+    if type(extra) is not int or not 0<=extra<=512-len(ids):
+        raise ValueError("sample")
+    # Blind additions prevent an all-winners panel. They are fixed before replay.
+    selected=set(ids)
+    rng=random.Random("panel/"+str(spec["seed"]))
+    while len(selected)<len(ids)+extra:
+        i=rng.randrange(c.size(grid))
+        if c.config(grid,i)["policy"]!="pass":
+            selected.add(i)
+    panel={i:c.config(grid,i) for i in sorted(selected)}
+    if any(x["policy"]=="pass" for x in panel.values()):
+        raise ValueError("pass_is_separate")
+    return panel
+
+
+def seal(spec,home):
+    panel=check(spec,book.notebook(home/"codex"))
+    locked=dict(version=VERSION,spec=spec,code=fingerprint(),
+                policies=sw.POLICIES,fee=sw.FEE,limits=c.t.cap.LIMITS,
+                initial=c.t.INITIAL,candidates=list(panel.items()),execution=False)
+    raw=encode(locked)
+    key=sha256(raw).hexdigest()
+    folder=home/"dynamic"/key
+    folder.mkdir(exist_ok=True,parents=True)
+    path=folder/"plan.json"
+    if not path.exists():
+        with path.open("xb") as f:
+            f.write(raw)
+    if path.read_bytes()!=raw:
+        raise ValueError("changed_plan")
+    return key
+
+
+def run(key,home):
+    if len(key)!=64 or set(key)-set("0123456789abcdef"):
+        raise ValueError("plan_id")
+    folder=home/"dynamic"/key
+    raw=(folder/"plan.json").read_bytes()
+    if sha256(raw).hexdigest()!=key:
+        raise ValueError("changed_plan")
+    plan=json.loads(raw)
+    spec=plan["spec"]
+    if plan["code"]!=fingerprint() or plan["version"]!=VERSION or plan["execution"] is not False:
+        raise ValueError("different_engine")
+    panel=check(spec,book.notebook(home/"codex"))
+    if plan["candidates"]!=json.loads(encode(list(panel.items()))):
+        raise ValueError("different_candidates")
+    destination=folder/"result"
+    if destination.exists():
+        raise FileExistsError(destination)
+    engine=sw.Replay(panel,spec["fixed"],spec["seed"])
+    past=defaultdict(lambda:deque(maxlen=72))
+    labels=sorted(spec["plans"])
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        staging=Path(tmp)/"result"
+        staging.mkdir()
+        trace=staging/"decisions.jsonl.gz"
+        with gzip.GzipFile(filename=str(trace),mode="wb",compresslevel=3,mtime=0) as stream:
+            for j,label in enumerate(labels,1):
+                src=c.load_plan(spec["plans"][label])["source"]
+                frames=mt.month_frames(src["dataset"],label,src.get("volume"),
+                                       src.get("volume_scope","exact"),src.get("symbols"))
+                start,end=mt.period_range(label)
+                count=0
+                for at,fs,rows in c.chronological(frames,past):
+                    if not start<=mt.broker_time(at)<end:
+                        raise ValueError("wrong_month")
+                    record=engine.step(at,fs,rows,label,label>=spec["validation"])
+                    if record:
+                        stream.write(encode(record)+b"\n")
+                    count+=1
+                if not count:
+                    raise ValueError("empty_month")
+                print(label,j,len(labels),round(100*j/len(labels),2),flush=True)
+                del frames
+        result=engine.report()
+        result.update(plan=key,hypothesis=spec["hypothesis"],trace=digest_file(trace))
+        (staging/"summary.json").write_bytes(encode(result))
+        staging.rename(destination)
+    return destination
+
+
+def main():
+    cli=argparse.ArgumentParser()
+    group=cli.add_mutually_exclusive_group(required=True)
+    group.add_argument("--seal",type=Path)
+    group.add_argument("--run")
+    args=cli.parse_args()
+    print(seal(book.read(args.seal),c.HOME) if args.seal else run(args.run,c.HOME))
+
+
+if __name__=="__main__":
+    main()

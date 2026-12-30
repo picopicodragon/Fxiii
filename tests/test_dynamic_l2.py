@@ -1,0 +1,162 @@
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+import gzip
+import json
+from pathlib import Path
+import tempfile
+from unittest import TestCase
+from unittest.mock import patch
+
+from fxiii import coverage as c, dynamic_l2 as d, switching as sw, codex_research as book
+
+A=dict(signal="trend",policy="strength",mode="fixed",frames="control",
+       stop=1,delay=1,target=5,end=20,session=-1,regime="all")
+B=dict(A,signal="fast",policy="contrarian",mode="adaptive",stop=2,delay=6,end=50)
+GRID=d.fast_price.GRID
+FIRST=c.index(GRID,A)
+SECOND=c.index(GRID,B)
+
+
+def hour(period,j=0):
+    return int(datetime.strptime(period,"%Y%m").replace(tzinfo=timezone.utc).timestamp())+3600*j
+
+
+def frame(at,up=True,trend=True):
+    f=dict(price=100.,fx=1.,slow=12. if trend else 5.,fast=4.,relative=1.,
+           atr=.04,stop=8.,regime="trend" if trend else "range",
+           mt4=dict.fromkeys(d.mt.SECONDS,1))
+    close=100.25 if up else 99.75
+    rows=[((at+i*60)*1000,100.,max(close,100.),min(close,100.),close) for i in range(60)]
+    return at,{"USDJPY":f},{"USDJPY":rows}
+
+
+def replay():
+    return sw.Replay({FIRST:A,SECOND:B},FIRST,43)
+
+
+def trained():
+    engine=replay()
+    for day in range(24):
+        trend=day%2==0
+        engine.step(*frame(hour("202201",24*day),trend,trend),"202201",False)
+    return engine
+
+
+class DynamicTests(TestCase):
+    def test_switch_across_months_and_balance(self):
+        run=trained()
+        r=run.step(*frame(hour("202202")),"202202",True)
+        s=run.step(*frame(hour("202203"),False,False),"202203",True)
+        self.assertEqual(r["selection"]["ensemble"],FIRST)
+        self.assertEqual(s["selection"]["ensemble"],SECOND)
+        self.assertEqual(r["accounts"]["ensemble"]["legs"][0]["book"],"follow")
+        self.assertEqual(s["accounts"]["ensemble"]["legs"][0]["book"],"fade")
+        result=run.report()
+        primary=result["accounts"]["ensemble"]
+        self.assertEqual(primary["switches"],1)
+        self.assertEqual(s["action"],"switch")
+        self.assertEqual(s["previous"],FIRST)
+        self.assertGreater(result["contrasts"]["switch"]["delta"],0)
+        self.assertLess(s["hold"]["net"],0)
+        self.assertEqual(result["examples"]["switch_helped"][0]["chosen"],SECOND)
+        self.assertEqual(primary["counts"]["filled"],2)
+        self.assertGreater(primary["modeled_jpy"],primary["stress3_jpy"])
+        self.assertAlmostEqual(s["accounts"]["ensemble"]["equity"],
+            r["accounts"]["ensemble"]["equity"]+s["accounts"]["ensemble"]["net"])
+        self.assertEqual(result["accounts"]["pass"]["modeled_jpy"],0)
+        self.assertEqual(len(result["fixed_accounts"]),2)
+        self.assertEqual(result["diagnostics"]["training_hours"],24)
+        self.assertFalse(result["execution"] or result["dispatch"])
+
+    def test_future_invariance_and_gaps(self):
+        at=hour("202202")
+        r=trained().step(*frame(at),"202202",True)
+        s=trained().step(*frame(at,False),"202202",True)
+        run=trained()
+        t=run.step(at,frame(at)[1],{},"202202",True)
+        self.assertEqual(r["scores"],s["scores"])
+        self.assertEqual(r["selection"],s["selection"])
+        self.assertEqual(r["selection"],t["selection"])
+        self.assertLess(s["accounts"]["ensemble"]["net"],0)
+        self.assertEqual(t["reason"],"missing_path")
+        self.assertFalse(run.report()["advantage"])
+        with self.assertRaises(ValueError):
+            run.step(*frame(at),"202202",True)
+        with self.assertRaises(ValueError):
+            run.step(*frame(at+3600),"202202",False)
+
+    def test_rejection_and_expiry(self):
+        r=replay().step(*frame(hour("202201")),"202201",True)
+        self.assertEqual(r["reason"],"insufficient_or_missing")
+        self.assertIsNotNone(r["post_best_id"])
+        self.assertIsNone(r["selection"]["ensemble"])
+        run=trained()
+        late=run.step(*frame(hour("202212")),"202212",True)
+        self.assertEqual(late["reason"],"insufficient_or_missing")
+        run=trained()
+        run.accounts["ensemble"].equity=900000
+        stopped=run.step(*frame(hour("202202")),"202202",True)
+        self.assertEqual(stopped["reason"],"allocation_refused")
+        self.assertFalse(stopped["accounts"]["ensemble"]["legs"])
+
+    def test_unselected_shadow_can_become_preferred(self):
+        run=replay()
+        for j in range(12):
+            row=run.step(*frame(hour("202201",24*j),False),"202201",True)
+            self.assertIsNone(row["selection"]["ensemble"])
+        row=run.step(*frame(hour("202201",24*12),False),"202201",True)
+        self.assertEqual(row["selection"]["ensemble"],SECOND)
+        self.assertEqual(run.report()["diagnostics"]["passed_with_positive_shadow"],12)
+        self.assertGreater(row["scores"][SECOND]["learned"],0)
+
+    def test_history_survives_month_boundary_without_current_label(self):
+        past=defaultdict(lambda:deque(maxlen=72))
+        for month in ("202201","202202"):
+            frames=[frame(hour(month,i)) for i in range(12)]
+            for j,(_,fs,_) in enumerate(c.chronological(frames,past)):
+                seq=fs["USDJPY"]["scores"][1,"all"]["follow"]
+                self.assertEqual(len(seq),j+(12 if month=="202202" else 0))
+                self.assertEqual(fs["USDJPY"]["learned"],int(month=="202202"))
+
+    def test_seal_replay_and_codex(self):
+        def plan(label):
+            return dict(kind="mt4",source=dict(dataset="example",period=label),
+                        axes=json.loads(d.encode(list(GRID.items()))),
+                        limits=c.t.cap.LIMITS,cost=2.,execution=False)
+        def frames(key,label,*unused):
+            return [frame(hour(label,j)) for j in range(24)]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(c,"load_plan",side_effect=plan), \
+                patch.object(d.mt,"guard_window"),patch.object(d.mt,"month_frames",side_effect=frames) as reader:
+            root=Path(tmp)
+            fields=dict.fromkeys(book.FIELDS["hypothesis"],"fixture")
+            fields.update(train="2022-01-01/2022-02-01",validation="2022-02-01/2022-04-01")
+            h=book.append(root/"codex","hypothesis",fields)
+            spec=dict(plans={k:k for k in ("202201","202202","202203")},validation="202202",
+                      ids=[FIRST,SECOND],fixed=FIRST,seed=8,hypothesis=h)
+            for changes in (dict(hypothesis="bad"),dict(validation="202203"),
+                            dict(ids=[FIRST,FIRST]),dict(plans={"202201":"202201","202203":"202203"}),
+                            dict(sample=513),dict(execution=True)):
+                with self.assertRaises(ValueError):
+                    d.seal(dict(spec,**changes),root)
+            key=d.seal(spec,root)
+            self.assertEqual(key,d.seal(spec,root))
+            self.assertNotEqual(key,d.seal(dict(spec,sample=4),root))
+            reader.assert_not_called()
+            folder=d.run(key,root)
+            self.assertEqual(reader.call_count,3)
+            packet=book.packet(root/"codex",dynamic=folder)
+            result=packet["dynamic"]["summary"]
+            self.assertEqual(result["diagnostics"]["validation_hours"],48)
+            self.assertEqual(result["hypothesis"],h)
+            with gzip.open(folder/"decisions.jsonl.gz","rt") as f:
+                rows=[json.loads(line) for line in f]
+            self.assertEqual(len(rows),48)
+            self.assertEqual(rows[0]["period"],"202202")
+            with self.assertRaises(FileExistsError):
+                d.run(key,root)
+            (folder/"decisions.jsonl.gz").write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                book.packet(root/"codex",dynamic=folder)
+            (folder.parent/"plan.json").write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                d.run(key,root)
