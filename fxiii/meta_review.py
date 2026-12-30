@@ -49,7 +49,20 @@ def review(folder,settings,summary):
                 reason=kind,rule=dict(id=row["id"],when=when,action="stop" if row["net"]<0 else "use"),
                 reject_if="No positive paired out-of-period net uplift under normal and stress costs",
                 counterexample="Repeat without the strongest day and related currency; test the opposite action"))
-    return dict(primary=primary,checks=checks,proposals=proposals,execution=False,dispatch=False)
+    selectors={}
+    for name in ("adaptive","discovered"):
+        if name not in study["accounts"]:
+            continue
+        item=study["accounts"][name]
+        old=study["accounts"]["combined"]
+        comparable=not any(a["counts"].get("missing") for a in (item,old))
+        selectors[name]=dict(selection=item["selection"],comparable=comparable,
+            net_delta=item["modeled_jpy"]-old["modeled_jpy"] if comparable else None,
+            stress_delta=item["stress3_jpy"]-old["stress3_jpy"] if comparable else None,
+            diagnostics=item["diagnostics"],source=settings["meta"].get("discovery")
+            if name=="discovered" else None)
+    return dict(primary=primary,checks=checks,proposals=proposals,selectors=selectors,
+                execution=False,dispatch=False)
 
 
 def prospective(folder,settings,summary,db,market,now):

@@ -170,6 +170,8 @@ def main():
     cli.add_argument("--forward",type=Path)
     cli.add_argument("--dynamic",type=Path)
     cli.add_argument("--mine-archive",action="store_true")
+    cli.add_argument("--discover-policies",action="store_true")
+    cli.add_argument("--proposals",type=Path)
     cli.add_argument("--meta-shards",type=Path,nargs="+")
     args=cli.parse_args()
     if args.meta_shards and (not args.dynamic or args.record):
@@ -177,6 +179,16 @@ def main():
     if args.mine_archive and (not args.dynamic or args.record):
         cli.error("--mine-archive requires --dynamic")
     home=c.HOME/"codex"
+    if args.proposals and not args.discover_policies:
+        cli.error("--proposals requires --discover-policies")
+    if args.discover_policies:
+        if not args.dynamic or any((args.record,args.fields,args.parent,args.forward,args.series,
+                                    args.mine_archive,args.meta_shards)):
+            cli.error("--discover-policies requires only --dynamic and optional --proposals")
+        from . import policy_search
+        report=policy_search.discover(args.dynamic,home,read(args.proposals) if args.proposals else ())
+        print(policy_search.publish(home,report))
+        return
     if args.record:
         if not args.fields or args.series or args.forward or args.dynamic:
             cli.error("record requires --fields only, plus optional --parent")

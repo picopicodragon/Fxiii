@@ -4,7 +4,7 @@ from math import sqrt,log
 from itertools import islice
 from random import Random
 from statistics import fmean
-from . import meta_models as m, meta_policy as mp, three_layer as t
+from . import meta_design, meta_models as m, meta_policy as mp, three_layer as t
 
 DAY=m.DAY
 
@@ -101,6 +101,7 @@ class Study:
     def __init__(self,cfg,panel,seed,fee):
         self.cfg=cfg
         self.panel=panel
+        self.base_fee=fee
         self.fee=fee+cfg["slippage_bp"]
         self.seed=seed
         self.market=m.Market()
@@ -124,6 +125,10 @@ class Study:
     def reset_accounts(self):
         cfg=self.cfg
         self.bank={k:mp.Policy(v) for k,v in mp.policies(cfg).items()}
+        self.bank["adaptive"].selector=meta_design.Selector(meta_design.BASE,cfg["switch_bp"])
+        if "imported" in cfg:
+            self.bank["discovered"].selector=meta_design.Selector(cfg["imported"]["program"],cfg["switch_bp"])
+        self.effects=defaultdict(Counter)
         self.controls={k:mp.Policy(("control",20,5,1,1.,0))
                        for k in ("ensemble","fixed","random","pass","early_exit")}
         self.pairs=defaultdict(Counter)
@@ -133,17 +138,26 @@ class Study:
 
     def multiplicity(self):
         # Count every shard of this search, even when only one slice runs.
-        return self.trials+len(self.cfg["rules"])+len(self.bank)-self.cfg["grid"]+mp.GRID_SIZE
+        return (self.trials+len(self.cfg["rules"])+len(self.bank)-self.cfg["grid"]+mp.GRID_SIZE
+                +self.cfg.get("imported",{}).get("trials",0))
 
     def lock(self):
         # The tuning block is inside training. No validation P&L may select its winner.
         scores={}
+        rejected={}
         for name,p in self.bank.items():
             r=p.report(self.multiplicity())
-            if (r["lower_daily"] is not None and r["counts"].get("filled",0)>=self.cfg["minimum"]
-                    and r["stress3_jpy"]>0 and r["without_best_day"]>0 and r["lower_daily"]>0):
+            failures=dict(sparse=r["counts"].get("filled",0)<self.cfg["minimum"],
+                          missing=bool(r["counts"].get("missing")),
+                          cost=r["stress3_jpy"]<=0, day=r["without_best_day"]<=0,
+                          lower=(r["lower_daily"] or 0)<=0,
+                          research_only=name=="discovered" and self.cfg["imported"]["challenger_only"])
+            if any(failures.values()):
+                rejected[name]=[k for k,v in failures.items() if v]
+            else:
                 scores[name]=r["lower_daily"]
-        self.tuning=dict(selected=min(scores,key=lambda k:(-scores[k],k),default="pass"),scores=scores)
+        self.tuning=dict(selected=min(scores,key=lambda k:(-scores[k],k),default="pass"),
+                         scores=scores,rejected=rejected)
         self.reset_accounts()
 
     def freeze(self):
@@ -223,7 +237,14 @@ class Study:
                                     co_loss=sum(x<0 and y<0 for x,y in paired)/len(paired))
                         if corr>.8 and sum(x<0 and y<0 for x,y in paired)>=len(paired)/4:
                             inputs[i]["crowded"]=True
-        decisions={name:p.choose(at,inputs) for name,p in self.bank.items()} if validate or tuning else {}
+        decisions={}
+        if validate or tuning:
+            views=[]
+            for i,sig in inputs.items():
+                rules=self.rules.get(i,())
+                sig["rule_evidence"]=meta_design.rule_evidence(rules,sig["facts"])
+                views.append(meta_design.view(i,sig,self.cfg["minimum"],rules))
+            decisions={name:p.choose(at,inputs,views) for name,p in self.bank.items()}
         return inputs,decisions,market
 
     def finish(self,at,fs,rows,period,orders,picks,prepared,validate,trainable):
@@ -233,8 +254,11 @@ class Study:
         clock=m.mt.broker_time(at)
         detail=paths(rows,fs,at,self.cfg["latency"])
         shadows={}
+        immediate=paths(rows,fs,at,0) if validate and self.cfg["latency"] else detail
         for i,order in orders.items():
             result,info=shadow(clock,self.panel[i],order,detail,self.fee)
+            if validate:
+                self.attribute(clock,i,order,immediate,result)
             shadows[i]=result
             self.monitor[result["status"]]+=1
             y=result["net"]
@@ -306,10 +330,31 @@ class Study:
         self.q_played=accounts["q"]["chosen"] if accounts["q"]["legs"] else None
         name=self.tuning["selected"] if self.tuning else "combined"
         record.update(accounts=accounts,management=decisions["combined"][1],
+                      selection={k:decisions[k][1] for k,p in self.bank.items() if p.selector},
                       locked=name,locked_states=decisions[name][1] if name not in ("combined","pass") else {},
                       changes={k:{i:s["state"] for i,s in d.items() if s["previous"]!=s["state"]}
                                for k,(_,d) in decisions.items()})
         return record
+
+    def attribute(self,clock,i,order,immediate,result):
+        # Paired fixed-notional paths. No counterfactual may affect the learner.
+        totals=self.effects[i]
+        totals[result["status"]]+=1
+        for leg in result.get("legs",()):
+            if leg["reason"]:
+                totals["missing_"+leg["reason"]]+=1
+        if result["status"]!="filled":
+            return
+        raw=result
+        if self.cfg["latency"]:
+            raw,_=shadow(clock,self.panel[i],order,immediate,self.fee)
+        if raw["status"]!="filled":
+            totals["unpaired"]+=1
+            return
+        gross=(raw["net"]-raw["stress_bp"]*t.INITIAL/10000)/(2*self.fee)
+        slip=gross*(self.fee-self.base_fee)
+        totals.update(paired=1,base=raw["net"]+slip,slippage=-slip,
+                      latency=result["net"]-raw["net"],actual=result["net"])
 
     def diagnose(self,at,i,f,y,row,decision):
         # Cases are post-outcome evidence for the next hypothesis, never labels at decision time.
@@ -340,5 +385,6 @@ class Study:
             trees="fitted" if self.model else "insufficient" if self.cfg["trees"] else "disabled",
             importance=self.model.importance if self.model else {},
             support=self.monitor,availability=dict(self.availability),relationships=dict(self.pairs),suitability=dict(self.contexts),
-            anomalies=dict(self.metrics),cases=dict(self.examples),execution=False,dispatch=False,
+            attribution=dict(self.effects),anomalies=dict(self.metrics),cases=dict(self.examples),
+            execution=False,dispatch=False,
             independent=False,total_net=None)
