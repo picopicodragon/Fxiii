@@ -9,7 +9,9 @@ from . import three_layer as t, mt4_bars as mt
 DAY=86400
 AXES=("regime","session","weekday","alignment","strength","volume","volatility",
       "change","divergence","breakout","shock","compression","breadth","turn","momentum",
-      "strength_change","volume_change","correlation","hour","cost_room","side","streak")
+      "strength_change","volume_change","correlation","hour","cost_room","side","streak",
+      "mfe_change","mae_change","win_minutes_change","loss_minutes_change","payoff_change",
+      "frequency_change","win_rate_change","reversal","strength_rank","rank_change","correlation_change")
 NUMERIC=("atr_bp","fast","slow","relative","volume_ratio","room","win_rate","ewma","mae","mfe",
          "win_minutes","loss_minutes","frequency","payoff","drawdown","p_change","p_bad")
 
@@ -35,6 +37,7 @@ class Market:
     def snapshot(self,at,fs):
         clock=mt.broker_time(at)
         out={}
+        ranks=sorted((f["relative"] for f in fs.values() if f.get("relative") is not None))
         for s,f in fs.items():
             series=self.past[s]
             if series and at-series[-1][0]>3600:
@@ -48,6 +51,7 @@ class Market:
             breadth=fmean(peers) if peers else None
             pairs=[(r[1],r[6]) for r in series if r[6] is not None]
             corr=correlation([a for a,b in pairs],[b for a,b in pairs])
+            rank=None if rel is None else min(3,4*ranks.index(rel)//len(ranks))
             base=median(r[2] for r in series) if len(series)>=5 else None
             def delta(a,k):
                 return t.sign(a-prev[k]) if prev and prev[k] is not None and a is not None else None
@@ -64,8 +68,11 @@ class Market:
                 breadth=None if breadth is None else t.sign(breadth),
                 turn=None if not prev else int(side*prev[1]<0),
                 momentum=t.sign(f["fast"]*side),
+                strength_rank=rank,rank_change=delta(rank,7),
+                correlation_change=None if corr is None or not prev or prev[8] is None else
+                    int(corr-prev[8]>.3)-int(corr-prev[8]<-.3),
                 correlation=None if corr is None else int(corr>.5)-int(corr<-.5))
-            series.append((at,f["slow"],atr,rel,v,side,breadth))
+            series.append((at,f["slow"],atr,rel,v,side,breadth,rank,corr))
         return out
 
 
@@ -99,38 +106,72 @@ def changes(values):
     return dict(p_change=odds/(1+odds),p_bad=bad,cusum=down,ewma=ewma,drawdown=dd)
 
 
-def stats(history,at,days):
-    sample=[r for r in history if r["at"]>=at-days*DAY]
-    clean=[r for r in sample if r["net"] is not None]
-    if not clean:
-        return dict(n=0,gaps=len(sample))
-    values=[r["net"] for r in clean]
-    wins=[x for x in values if x>0]
-    losses=[-x for x in values if x<0]
-    streak=0
-    for x in reversed(values):
-        if x>=0:
-            break
-        streak+=1
-    def avg(key,rows):
-        xs=[r[key] for r in rows if r.get(key) is not None]
-        return fmean(xs) if xs else None
-    mean=fmean(values)
-    error=sqrt(sum((x-mean)**2 for x in values))/len(values)
-    return dict(n=len(values),gaps=len(sample)-len(values),mean=mean,lower=mean-error,
-        days=len({r["at"]//DAY for r in clean}),win_rate=len(wins)/len(values),
-        payoff=fmean(wins)/fmean(losses) if wins and losses else None,
-        frequency=len(sample)/days,mae=avg("mae",clean),mfe=avg("mfe",clean),
-        win_minutes=avg("minutes",[r for r in clean if r["net"]>0]),
-        loss_minutes=avg("minutes",[r for r in clean if r["net"]<0]),
-        streak=streak,**changes(values[-72:]))
+class Windows:
+    """Share observations between trailing windows and age them out incrementally."""
+    def __init__(self,periods):
+        self.queues={d:deque() for d in periods}
+        self.totals={d:Counter() for d in periods}
+        self.methods=deque(maxlen=72)
+        self.streak=0
+
+    def append(self,row):
+        y=row["net"]
+        contribution=Counter()
+        if y is not None:
+            self.methods.append((row["at"],y))
+            self.streak=self.streak+1 if y<0 else 0
+            contribution.update(n=1,total=y,squares=y*y,wins=int(y>0),losses=int(y<0),
+                positive=max(y,0),negative=max(-y,0),mae=row["mae"],mfe=row["mfe"],
+                win_time=row["minutes"] if y>0 else 0,loss_time=row["minutes"] if y<0 else 0)
+        for days,q in self.queues.items():
+            total=self.totals[days]
+            if y is not None:
+                day=row["at"]//DAY
+                total["days"]+=int(not total[day])
+                total[day]+=1
+            total.update(contribution)
+            q.append((row["at"],contribution))
+
+    def snapshot(self,at):
+        out={}
+        cache={}
+        for days,q in self.queues.items():
+            start=at-days*DAY
+            r=self.totals[days]
+            while q and q[0][0]<start:
+                stamp,x=q.popleft()
+                if x["n"]:
+                    day=stamp//DAY
+                    r[day]-=1
+                    if not r[day]:
+                        del r[day]
+                        r["days"]-=1
+                r.subtract(x)
+            n=r["n"]
+            if not n:
+                out[days]=dict(n=0,gaps=len(q))
+                continue
+            count=min(n,72)
+            if count not in cache:
+                cache[count]=changes([v for _,v in list(self.methods)[-count:]])
+            mean=r["total"]/n
+            lower=mean-sqrt(max(0.,r["squares"]-mean*mean*n))/n
+            wins,losses=r["wins"],r["losses"]
+            out[days]=dict(n=n,gaps=len(q)-n,mean=mean,lower=lower,days=r["days"],
+                win_rate=wins/n,payoff=(r["positive"]/wins)/(r["negative"]/losses)
+                if wins and losses and r["negative"]>0 else None,
+                frequency=len(q)/days,mae=r["mae"]/n,mfe=r["mfe"]/n,
+                win_minutes=r["win_time"]/wins if wins else None,
+                loss_minutes=r["loss_time"]/losses if losses else None,
+                streak=min(n,self.streak),**cache[count])
+        return out
 
 
 def matches(rule,f):
     return all(f.get(k)==v for k,v in rule.items())
 
 
-def mine(rows,minimum,depth):
+def mine(rows,depth):
     # One result per candidate per hour. Never multiply support by siblings.
     buckets=defaultdict(Counter)
     for at,f,y in rows:
@@ -148,7 +189,7 @@ def discover(samples,minimum,depth):
     trials=0
     # Keep only daily aggregates for one strategy at a time.
     for i,rows in samples.items():
-        buckets=mine(rows,minimum,depth)
+        buckets=mine(rows,depth)
         trials+=len(buckets)
         for terms,day in buckets.items():
             n=day.pop(-1)

@@ -106,6 +106,8 @@ def estimate(method,f,stat,signal):
         score=fmean(votes)
         if signal["manual"]=="use":
             score=max(score,own)
+        if signal["mined"]>0:
+            score=max(score,signal["mined"])
     alarms=dict(cusum=stat.get("cusum",0)>=4,hmm=stat.get("p_bad",0)>.85,
                 bayes=stat.get("p_change",0)>.8 and stat.get("ewma",0)<0,
                 three_losses=stat.get("streak",0)>=3)
@@ -169,9 +171,13 @@ class Policy:
                 ready=ready and signal["last_valid"]>self.stops[i]
             state=transition(prev,since,at,ready,edge,alarm,self.pause)
             if state!=prev:
+                if prev=="alert" and state=="normal":
+                    self.life[i]["start"]=at
                 self.transitions[prev+"->"+state]+=1
                 if prev in ("trial","normal") and state not in ("trial","normal"):
-                    self.life[i]["active_hours"]+=(at-self.life[i]["start"])/3600
+                    duration=(at-self.life[i]["start"])/3600
+                    self.life[i]["active_hours"]+=duration
+                    self.life[i]["longest_hours"]=max(duration,self.life[i]["longest_hours"])
                     self.life[i]["episodes"]+=1
                 if state=="normal":
                     self.stops.pop(i,None)
@@ -218,7 +224,7 @@ class Policy:
             clone.equity,clone.peak,clone.day,clone.opening=p.equity,p.peak,p.day,p.opening
             hold,obs=fill(clone,old,1.,fee)
             clone.settle(hold,obs,fee)
-        weight=1. if control else states[pick]["scale"] if pick is not None else 0.
+        weight=0. if pick is None else 1. if control else states[pick]["scale"]
         legs,outcomes=fill(p,pick,weight,price)
         p.settle(legs,outcomes,price)
         net=p.equity-before

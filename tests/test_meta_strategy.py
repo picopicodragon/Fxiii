@@ -88,7 +88,7 @@ class Management(TestCase):
 
     def test_no_fill_below_minimum(self):
         at,fs,_=frame(hour("202201"))
-        legs=p.scaled(m.t.Portfolio(),at,[("USDJPY",fs["USDJPY"],1,"follow")],"fixed",.5,2)
+        legs=p.scaled(m.t.Portfolio(),at,[("USDJPY",fs["USDJPY"],1,"follow")],dict(mode="fixed"),.5,2)
         self.assertEqual(legs,[])
 
     def test_seal_nested_validation_and_codex(self):
@@ -145,3 +145,48 @@ class Management(TestCase):
             self.assertEqual(report["incompatible"],[2])
             self.assertEqual(report["by_candidate"][1]["used"],1)
             self.assertFalse(report["execution"])
+
+    def test_maturity_gap_and_ageing(self):
+        w=m.Windows(p.DAYS)
+        for i,y in enumerate((1,None,-1,3)):
+            w.append(dict(at=i*86400,net=y,mae=1,mfe=2,minutes=8))
+        at=6*86400
+        short=w.snapshot(at)[5]
+        self.assertEqual((short["mean"],short["n"],short["days"],short["gaps"]),(1,2,2,1))
+        self.assertEqual(w.snapshot(at)[90]["n"],3)
+        self.assertEqual(w.snapshot(at+91*86400)[90]["n"],0)
+
+    def test_confirmation_after_stop_needs_fresh_evidence(self):
+        policy=p.Policy(("rolling",20,5,1,1.,0.))
+        policy.states[1]=("stopped",1000)
+        policy.stops[1]=1000
+        data={1:dict(windows={20:dict(n=12,days=7,gaps=0,lower=2.)},facts=dict(cost_room=1),
+                     last_valid=999,manual=None,crowded=False)}
+        self.assertEqual(policy.choose(4600,data)[1][1]["state"],"review")
+        self.assertIsNone(policy.choose(8200,data)[0])
+        data[1]["last_valid"]=8200
+        self.assertEqual(policy.choose(11800,data)[0],1)
+        self.assertEqual(policy.choose(15400,data)[1][1]["state"],"normal")
+
+    def test_excursions_exclude_post_exit_and_latency(self):
+        at,fs,rows=frame(hour("202201"))
+        config=replay().panel[FIRST]
+        detail=e.paths(rows,fs,at,1)
+        value,why,trace=detail(config,"USDJPY",1,"follow")
+        self.assertIsNone(why)
+        self.assertAlmostEqual(trace["mfe"],value)
+        self.assertEqual(trace["minutes"],1)
+        self.assertEqual(detail(dict(config,end=1),"USDJPY",1,"follow")[1],"late")
+
+    def test_purged_observation_cannot_become_training_data(self):
+        r=replay()
+        r.meta=e.Study(p.options({},r.panel),r.panel,12,2.)
+        records=[]
+        r.record_meta=records.append
+        r.meta.cutoff=hour("202201")
+        r.step(*frame(hour("202201")),"202201",False)
+        r.step(*frame(hour("202202")),"202202",True)
+        self.assertEqual(records[0]["phase"],"purge")
+        self.assertFalse(r.meta.seen)
+        self.assertEqual(records[1]["inputs"][FIRST]["windows"][90]["n"],0)
+

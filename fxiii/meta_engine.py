@@ -9,7 +9,7 @@ from . import meta_models as m, meta_policy as mp, three_layer as t
 DAY=m.DAY
 
 
-def evidence(at,i,order,market,score,stat,fee):
+def evidence(order,market,score,stat,fee):
     s,f,d,b=order[0]
     side=-d if b.endswith("fade") else d
     facts=market[s].copy()
@@ -79,8 +79,6 @@ class Online:
         key=i,f["regime"],f["session"],f["strength"]
         arm=self.arms[key]
         # A switch between off and on is penalised in account bp.
-        for prev in (0,1):
-            self.q[key,prev]
         if i in self.pending:
             old,reward=self.pending.pop(i)
             future=[max(self.q[key,a]) for a in (0,1)]
@@ -106,7 +104,8 @@ class Study:
         self.fee=fee+cfg["slippage_bp"]
         self.seed=seed
         self.market=m.Market()
-        self.history=defaultdict(deque)
+        self.history=defaultdict(lambda:deque(maxlen=72))
+        self.windows=defaultdict(lambda:m.Windows(mp.DAYS))
         self.samples=defaultdict(list)
         self.rng=Random("meta/"+str(seed))
         self.seen=Counter()
@@ -119,6 +118,7 @@ class Study:
         self.monitor=Counter()
         self.last=None
         self.last_valid=Counter()
+        self.q_played=None
 
     def reset_accounts(self):
         cfg=self.cfg
@@ -130,11 +130,15 @@ class Study:
         self.metrics=defaultdict(Counter)
         self.examples=defaultdict(list)
 
+    def multiplicity(self):
+        # Count every shard of this search, even when only one slice runs.
+        return self.trials+len(self.cfg["rules"])+len(self.bank)-self.cfg["grid"]+mp.GRID_SIZE
+
     def lock(self):
         # The tuning block is inside training. No validation P&L may select its winner.
         scores={}
         for name,p in self.bank.items():
-            r=p.report(len(self.bank)+self.trials+len(self.cfg["rules"]))
+            r=p.report(self.multiplicity())
             if (r["lower_daily"] is not None and r["counts"].get("filled",0)>=self.cfg["minimum"]
                     and r["stress3_jpy"]>0 and r["without_best_day"]>0 and r["lower_daily"]>0):
                 scores[name]=r["lower_daily"]
@@ -158,6 +162,7 @@ class Study:
             if self.rules is None:
                 raise ValueError("empty_tuning_period")
             self.lock()
+            self.q_played=None
         if (validate or tuning) and self.rules is None:
             self.freeze()
         if self.tuning and not validate:
@@ -170,9 +175,14 @@ class Study:
             hist=self.history[i]
             while hist and hist[0]["at"]<at-90*DAY:
                 hist.popleft()
-            windows={days:m.stats(hist,at,days) for days in mp.DAYS}
+            windows=self.windows[i].snapshot(at)
             w=windows[20]
-            f=evidence(at,i,order,market,scores[i],w,self.fee)
+            f=evidence(order,market,scores[i],w,self.fee)
+            for name in ("mfe","mae","win_minutes","loss_minutes","win_rate","payoff","frequency"):
+                recent=windows[5].get(name)
+                base=windows[60].get(name)
+                f[name+"_change"]=None if recent is None or base is None else t.sign(recent-base)
+            f["reversal"]=None if not w["n"] else t.sign(w["ewma"]-w["mean"])
             features[i]=f
             key,band,q=self.online.score(i,f)
             family=self.panel[i]["signal"],f["regime"],f["side"]
@@ -182,7 +192,7 @@ class Study:
             manual=next((a for a in ("stop","reduce","use") if a in actions),None)
             found=[r["score"] for r in (self.rules or {}).get(i,[]) if m.matches(r["when"],f)]
             inputs[i]=dict(symbol=order[0][0],facts=f,windows=windows,key=key,
-                bandit=band,q=q[int(self.bank["q"].last==i)],family=family,manual=manual,
+                bandit=band,q=q[int(self.q_played==i)],family=family,manual=manual,
                 mined=fmean(found) if found else 0.,last_valid=self.last_valid[i],crowded=False)
         trees=self.model.predict(features) if self.model else {}
         for i,row in inputs.items():
@@ -229,7 +239,9 @@ class Study:
             y=result["net"]
             bp=None if y is None else y*10000/t.INITIAL
             if (evaluate or trainable) and result["status"]!="refused":
-                self.history[i].append(dict(at=at,net=bp,**info))
+                item=dict(at=at,net=bp,**info)
+                self.windows[i].append(item)
+                self.history[i].append(item)
             if y is None or not (trainable or evaluate):
                 continue
             self.last_valid[i]=at
@@ -252,9 +264,11 @@ class Study:
                     gross_gain=max(y,0),gross_loss=max(-y,0),short_exit_delta=result["short_exit_net"]-y)
                 for field in ("mae","mfe","minutes"):
                     self.contexts[key][field]+=info[field]
-                self.diagnose(at,i,f,y,inputs[i],decisions["combined"][1][i])
+                name=self.tuning["selected"] if self.tuning else "combined"
+                row=decisions[name][1][i] if name!="pass" else dict(state="waiting",offered=False)
+                self.diagnose(at,i,f,y,inputs[i],row)
         self.monitor["no_proposal"]+=len(self.panel)-len(orders)
-        record=dict(at=at,period=period,phase="validation" if validate else
+        record=dict(at=at,period=period,unavailable=sorted(self.panel.keys()-orders.keys()),phase="validation" if validate else
                     "tuning" if tuning else "training" if trainable else "purge",market=market,inputs=inputs,shadows=shadows)
         if not evaluate:
             return record
@@ -272,7 +286,10 @@ class Study:
             pick,states=decisions[name]
             accounts[name]=p.settle(at,period,pick,states,orders,self.panel,move,
                 self.fee,self.cfg["switch_bp"],accounts["ensemble"],shadows,inputs)
+        self.q_played=accounts["q"]["chosen"] if accounts["q"]["legs"] else None
+        name=self.tuning["selected"] if self.tuning else "combined"
         record.update(accounts=accounts,management=decisions["combined"][1],
+                      locked=name,locked_states=decisions[name][1] if name not in ("combined","pass") else {},
                       changes={k:{i:s["state"] for i,s in d.items() if s["previous"]!=s["state"]}
                                for k,(_,d) in decisions.items()})
         return record
@@ -292,7 +309,7 @@ class Study:
     def report(self):
         if self.rules is None:
             raise ValueError("meta_not_validated")
-        tests=len(self.bank)+self.trials+len(self.cfg["rules"])
+        tests=self.multiplicity()
         accounts={k:p.report(tests) for k,p in {**self.controls,**self.bank}.items()}
         primary=self.tuning["selected"] if self.tuning else "combined"
         main=accounts[primary]
