@@ -15,7 +15,7 @@ class TickSchedule(TestCase):
         self.addCleanup(self.db.close)
         self.db.executescript(t.h.SCHEMA)
         self.now=1000
-        self.enterContext(patch.object(t,"time",Mock(time=lambda:self.now,sleep=self.advance)))
+        self.enterContext(patch.object(t,"time",Mock(time=lambda:self.now,sleep=Mock(side_effect=self.advance))))
         self.root=Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(t.h,"ROOT",self.root))
         self.enterContext(patch.object(t.shutil,"disk_usage",return_value=Mock(free=200*1024**3)))
@@ -83,4 +83,31 @@ class TickSchedule(TestCase):
         t.collect(self.db,pool,[("A","1")])
         pool.submit.assert_not_called()
         t.time.sleep.assert_called_once_with(5)
+
+    def test_retry_deadline_refresh_and_checked_protection(self):
+        stage=self.root/"tick-stage.sqlite3"
+        with sqlite3.connect(stage) as d:
+            d.executescript(t.h.SCHEMA)
+        d.close()
+        self.db.execute("ATTACH DATABASE ? AS stage",(str(stage),))
+        job=("A","201001")
+        with patch.object(t.h,"fetch",side_effect=LookupError("unlisted")):
+            for now in (1000,90000):
+                self.now=now
+                self.assertEqual(t.one(job),("unlisted",0))
+                t.publish(self.db)
+                self.assertEqual(self.db.execute("SELECT retry FROM main.archive").fetchone()[0],now+86400)
+            with self.db:
+                self.db.execute("UPDATE main.archive SET state='checked',retry=0")
+            t.publish(self.db)
+            self.assertEqual(self.db.execute("SELECT state,retry FROM main.archive").fetchone(),("checked",0))
+
+    def test_denial_stops_before_next_job(self):
+        denied=Future()
+        denied.set_result(("http_403",86400))
+        pool=Mock()
+        pool.submit.return_value=denied
+        t.collect(self.db,pool,[("A","1"),("B","1")])
+        pool.submit.assert_called_once_with(t.one,("A","1"))
+        self.assertEqual(t.retry_at(self.db,"histdata"),self.now+86400)
 
