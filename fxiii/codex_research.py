@@ -133,7 +133,9 @@ def dynamic_review(folder):
         delta=summary["advantage"].get(name)
         if not delta or min(delta["net"],delta["stress"])<=0:
             challenges.append("no_confirmed_edge_over_"+name)
-    return dict(summary=summary,sha256=digest_file(folder/"summary.json"),
+    from . import meta_review
+    return dict(summary=summary,meta_review=meta_review.review(folder,settings,summary),
+                sha256=digest_file(folder/"summary.json"),
                 challenges=challenges,candidates=settings["candidates"],overlooked=overlooked,execution=False)
 
 
@@ -153,6 +155,9 @@ def packet(home,series=None,forward=None,dynamic=None):
         with closing(sqlite3.connect(forward.resolve().as_uri()+"?mode=ro",uri=True)) as db:
             db.execute("BEGIN")
             packet["forward"]=research_link.summary(db,time.time())
+        if dynamic and packet["dynamic"].get("meta_review"):
+            from .meta_review import forward_check
+            packet["forward_meta"]=forward_check(dynamic,packet["dynamic"]["summary"],forward)
     return packet
 
 
@@ -164,7 +169,13 @@ def main():
     cli.add_argument("--series",type=Path)
     cli.add_argument("--forward",type=Path)
     cli.add_argument("--dynamic",type=Path)
+    cli.add_argument("--mine-archive",action="store_true")
+    cli.add_argument("--meta-shards",type=Path,nargs="+")
     args=cli.parse_args()
+    if args.meta_shards and (not args.dynamic or args.record):
+        cli.error("--meta-shards requires --dynamic")
+    if args.mine_archive and (not args.dynamic or args.record):
+        cli.error("--mine-archive requires --dynamic")
     home=c.HOME/"codex"
     if args.record:
         if not args.fields or args.series or args.forward or args.dynamic:
@@ -174,6 +185,12 @@ def main():
         cli.error("missing --record")
     else:
         data=packet(home,args.series,args.forward,args.dynamic)
+        if args.meta_shards:
+            from .meta_review import combine
+            data["management"]=combine([args.dynamic,*args.meta_shards])
+        if args.mine_archive:
+            from .meta_review import archived_hypotheses
+            data["archived"]=archived_hypotheses(args.dynamic,data["dynamic"]["summary"])
         home.mkdir(parents=True,exist_ok=True)
         path=home/("review-"+sha256(c.core.encode(data).encode()).hexdigest()+".json")
         if not path.exists():

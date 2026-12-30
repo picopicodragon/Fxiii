@@ -8,6 +8,9 @@ import json
 import random
 from pathlib import Path
 import tempfile
+import time
+from contextlib import ExitStack
+from . import meta_policy, meta_engine, meta_models
 
 from . import coverage as c, codex_research as book, fast_price, history_periods
 from . import mt4_bars as mt, switching as sw
@@ -20,8 +23,8 @@ def encode(x):
 
 
 def fingerprint():
-    from . import history_volume, market_feed
-    modules=(sw,sw.op,c,c.t,c.lab,c.t.cap,mt,fast_price,history_volume,market_feed,history_periods)
+    from . import history_volume, market_feed, meta_review
+    modules=(meta_review,meta_policy,meta_engine,meta_models,sw,sw.op,c,c.t,c.lab,c.t.cap,mt,fast_price,history_volume,market_feed,history_periods)
     return sha256(Path(__file__).read_bytes()+b"".join(
         Path(m.__file__).read_bytes() for m in modules)).hexdigest()
 
@@ -39,7 +42,7 @@ def file_digest(f):
 
 
 def check(spec,notes):
-    if set(spec)-{"sample","horizons"}!={"plans","validation","ids","fixed","seed","hypothesis"}:
+    if set(spec)-{"sample","horizons","meta"}!={"plans","validation","ids","fixed","seed","hypothesis"}:
         raise ValueError("experiment_fields")
     plans=spec["plans"]
     if not isinstance(plans,dict) or not plans:
@@ -115,6 +118,14 @@ def seal(spec,home):
     locked=dict(version=VERSION,spec=spec,code=fingerprint(),
                 policies=sw.POLICIES,fee=sw.FEE,limits=c.t.cap.LIMITS,
                 initial=c.t.INITIAL,candidates=list(panel.items()),execution=False)
+    if "meta" in spec:
+        cfg=meta_policy.options(spec["meta"],panel)
+        if cfg["tune"] is not None and (cfg["tune"] not in spec["plans"] or
+                not min(spec["plans"])<cfg["tune"]<spec["validation"]):
+            raise ValueError("meta_tune_month")
+        if cfg["forward_after"] is not None and cfg["forward_after"]<=time.time():
+            raise ValueError("prospective_only")
+        locked.update(meta=cfg,management=meta_policy.policies(cfg))
     raw=encode(locked)
     key=sha256(raw).hexdigest()
     folder=home/"dynamic"/key
@@ -152,7 +163,21 @@ def run(key,home):
         staging=Path(tmp)/"result"
         staging.mkdir()
         trace=staging/"decisions.jsonl.gz"
-        with gzip.GzipFile(filename=str(trace),mode="wb",compresslevel=3,mtime=0) as stream:
+        with ExitStack() as stack:
+            def archive(path):
+                return stack.enter_context(gzip.GzipFile(filename=str(path),mode="wb",compresslevel=3,mtime=0))
+            stream=archive(trace)
+            if "meta" in spec:
+                cfg=meta_policy.options(spec["meta"],panel)
+                if cfg!=plan.get("meta") or encode(meta_policy.policies(cfg))!=encode(plan["management"]):
+                    raise ValueError("changed_management")
+                study=engine.meta=meta_engine.Study(cfg,panel,spec["seed"],sw.FEE)
+                study.validation=mt.utc_time(mt.period_range(spec["validation"])[0])
+                study.tune=mt.utc_time(mt.period_range(cfg["tune"] or spec["validation"])[0])
+                study.cutoff=study.tune-3600*cfg["embargo"]
+                shadow=staging/"meta.jsonl.gz"
+                log=archive(shadow)
+                engine.record_meta=lambda row:log.write(encode(row)+bytes([10]))
             for j,label in enumerate(labels,1):
                 src=c.load_plan(spec["plans"][label])["source"]
                 frames=mt.month_frames(src["dataset"],label,src.get("volume"),
@@ -171,6 +196,9 @@ def run(key,home):
                 print(label,j,len(labels),round(100*j/len(labels),2),flush=True)
                 del frames
         result=engine.report()
+        if engine.meta:
+            result["meta"]=dict(study.report(),trace=digest_file(shadow),
+                                completed_at=time.time(),cutoff=study.cutoff)
         result.update(plan=key,hypothesis=spec["hypothesis"],trace=digest_file(trace))
         (staging/"summary.json").write_bytes(encode(result))
         staging.rename(destination)
