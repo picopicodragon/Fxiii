@@ -25,6 +25,9 @@ def read_result(folder, summary, plan):
         raise ValueError("need_training_tuning_validation")
     rules = summary["meta"]["rules"]
     ids = {str(i) for i, _ in plan["candidates"]}
+    embargo = config["embargo"]*3600
+    validation = models.mt.utc_time(models.mt.period_range(plan["spec"]["validation"])[0])
+    tune = models.mt.utc_time(models.mt.period_range(config["tune"])[0])
     phases = Counter()
     last = None
     with gzip.open(folder/"meta.jsonl.gz", "rt", encoding="utf-8") as stream:
@@ -36,9 +39,10 @@ def read_result(folder, summary, plan):
                         models.mt.broker_time(at), timezone.utc).strftime("%Y%m")):
                 raise ValueError("archive_clock")
             last = at
-            expected = ("validation" if month >= plan["spec"]["validation"]
-                        else "tuning" if month >= config["tune"] else "training")
-            if phase != expected and not (phase == "purge" and expected != "validation"):
+            expected = ("validation" if at >= validation else
+                        "training" if at+3600 <= tune-embargo else
+                        "tuning" if at >= tune and at+3600 <= validation-embargo else "purge")
+            if phase != expected:
                 raise ValueError("archive_phase")
             phases[phase] += 1
             if phase == "purge":
@@ -74,6 +78,67 @@ def read_result(folder, summary, plan):
         raise ValueError("incomplete_archive")
 
 
+class Evidence:
+    """After the choice, pair missed gains with avoided losses under the same veto."""
+    def __init__(self):
+        self.groups = {}
+        self.unresolved = Counter()
+
+    def observe(self, at, views, labels, pick, states, previous, switch, fee):
+        for r in views:
+            if r.i == pick:
+                continue
+            state = states[r.i]
+            reason = state["reason"] if not state["offered"] else "ranking"
+            if r.i not in labels or (pick is not None and pick not in labels):
+                self.unresolved[reason] += 1
+                continue
+
+            def alternative(i):
+                if i is None:
+                    return 0., 0.
+                net, stress, _ = labels[i]
+                if previous is not None and i != previous:
+                    cost = max(0., net-stress)*switch/(2*fee)
+                    return net-cost, stress-3*cost
+                return net, stress
+
+            actual, adverse = alternative(pick)
+            net, stress = alternative(r.i)
+            delta, stressed = net-actual, stress-adverse
+            # One case per sign per context. Never add simultaneous alternatives to P&L.
+            kind = ("missed" if min(net,stress,delta,stressed) > 0
+                    else "protected" if max(delta,stressed) < 0 else "mixed")
+            context = (reason, "pass" if pick is None else "trade",
+                       "trend" if r.regimes[1] else "range",
+                       "conflict" if r.regimes[4] else "clear")
+            group = self.groups.setdefault("/".join(context), dict(counts=Counter(), cases={}))
+            group["counts"][kind] += 1
+            if kind == "mixed":
+                continue
+            magnitude = min(abs(delta),abs(stressed))
+            if magnitude > group["cases"].get(kind,{}).get("size",0):
+                group["cases"][kind] = dict(at=at, candidate=r.i, picked=pick, previous=previous,
+                    size=magnitude, delta=delta, stress_delta=stressed, candidate_net=net,
+                    features=dict(zip(design.FEATURES,r.x)), state=state,
+                    picked_state=states.get(pick), last_valid=r.valid)
+
+    def report(self):
+        pairs = []
+        for context,g in sorted(self.groups.items()):
+            if "missed" not in g["cases"]:
+                continue
+            reason = context.split("/")[0]
+            pairs.append(dict(context=context, opposite="protected" in g["cases"],
+                action="audit_only" if reason in ("risk","cost","switch_cost","manual",
+                       "volume_missing","support","cooldown","stale","confirm","recovery")
+                       else "test_ranking_or_edge",
+                question="What pre-decision evidence separates the two outcomes?",
+                reject_if="Fails to retain avoided losses or raise paired stressed account net"))
+        return dict(groups=self.groups, unresolved=self.unresolved, questions=pairs,
+                    counting="alternatives_not_account_returns")
+
+
 class Screen:
     """Single choice per timestamp on fixed-notional shadows, never account P&L."""
     def __init__(self, fee, switch, program=None):
@@ -89,6 +154,7 @@ class Screen:
         self.errors = Counter()
         self.examples = {}
         self.peak = 0.
+        self.evidence = None
 
     def step(self, observation, control=None):
         at, views, labels, controls = observation
@@ -99,6 +165,8 @@ class Screen:
             pick = controls.get(control)
             states = {}
         # Everything below this line is post-decision attribution.
+        if self.evidence is not None:
+            self.evidence.observe(at, views, labels, pick, states, previous, self.switch, self.fee)
         day = models.mt.broker_time(at)//86400
         c = self.counts
         c["hours"] += 1
@@ -151,7 +219,7 @@ class Screen:
         self.errors[kind] += 1
         if ideal-net > self.examples.get(kind, {}).get("gap", 0.):
             self.examples[kind] = dict(at=at, picked=pick, best=best if ideal else None,
-                                       gap=ideal-net, state=states.get(best))
+                                       gap=ideal-net, state=states.get(best if ideal else pick))
         return net, stress
 
     def report(self, tests, minimum, complexity=0):
@@ -379,6 +447,7 @@ def discover(folder, home, proposals=()):
                 frozen = winner or order[0]
                 assessment = {k:arm() for k in ("pass","fixed","random","ensemble","combined")}
                 assessment["challenger"] = arm(population[frozen]["program"])
+                assessment["challenger"].evidence = Evidence()
                 assessment["reference"] = arm(design.BASE)
                 # One-factor removals of families of predictors, never re-select.
                 for j, feature in enumerate(design.FEATURES):
@@ -411,6 +480,7 @@ def discover(folder, home, proposals=()):
                 features=design.FEATURES, splits=design.SPLITS, training_span=train_span,
                 seed=spec["seed"], codex_proposals=[identity(p) for p in proposals],
                 trials=bound, population=population, frozen=frozen, selected=winner or "pass",
+                counterexamples=assessment["challenger"].evidence.report(),
                 validation=validation, paired=paired, questions=questions, independent=False, execution=False,
                 dispatch=False, unit="fixed_notional_account_bp", requires_full_replay=True)
 

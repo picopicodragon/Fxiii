@@ -87,6 +87,21 @@ class Discovery(TestCase):
         del rows[0][2][2]
         self.assertEqual(search.repair(md.BASE,rows,.2),md.BASE)
 
+    def test_opposite_examples_share_context_and_retain_hard_veto(self):
+        screen=search.Screen(2,.2,md.BASE)
+        screen.evidence=search.Evidence()
+        rows=[md.view(1,signal(manual="stop"),5,())]
+        for j,outcome in enumerate(({1:(3.,2.,())},{1:(-1.,-2.,())},{},{1:(1.,-1.,())})):
+            screen.step((7200+j*3600,rows,outcome,{}))
+        evidence=screen.evidence.report()
+        group=evidence["groups"]["manual/pass/trend/clear"]
+        self.assertEqual(group["counts"],dict(missed=1,protected=1,mixed=1))
+        self.assertEqual(group["cases"]["protected"]["at"],10800)
+        self.assertTrue(evidence["questions"][0]["opposite"])
+        self.assertEqual(evidence["questions"][0]["action"],"audit_only")
+        self.assertEqual(evidence["unresolved"]["manual"],1)
+        self.assertEqual(screen.counts["net"],0)
+
     def test_unknown_outcome_not_zero_or_hindsight_pick(self):
         screen=search.Screen(2,.2,md.BASE)
         rows=[md.view(1,signal(2.),10,()),md.view(2,signal(1.),10,())]
@@ -162,6 +177,7 @@ class Discovery(TestCase):
                     yield phase,(at,rows,labels,ctrl)
             with patch.object(search,"read_result",side_effect=altered):
                 other=search.discover(folder,notes,[md.BASE])
+            self.assertIn("counterexamples",result)
             self.assertEqual(result["population"],other["population"])
             self.assertEqual(result["frozen"],other["frozen"])
             self.assertEqual(result["selected"],other["selected"])
