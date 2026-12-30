@@ -22,7 +22,7 @@ def hour(period,j=0):
 
 
 def frame(at,up=True,trend=True):
-    f=dict(price=100.,fx=1.,slow=12. if trend else 5.,fast=4.,relative=1.,
+    f=dict(price=100.,fx=1.,slow=12. if trend else 5.,fast=4.,relative=1.,learned=0,
            atr=.04,stop=8.,regime="trend" if trend else "range",
            mt4=dict.fromkeys(d.mt.SECONDS,1))
     close=100.25 if up else 99.75
@@ -108,6 +108,19 @@ class DynamicTests(TestCase):
         self.assertEqual(row["selection"]["ensemble"],SECOND)
         self.assertEqual(run.report()["diagnostics"]["passed_with_positive_shadow"],12)
         self.assertGreater(row["scores"][SECOND]["learned"],0)
+
+    def test_no_volume_is_not_a_positive_signal(self):
+        run=sw.Replay({FIRST:dict(A,volume_tf="H1",volume_filter="above_median"),
+                       SECOND:dict(B,volume_tf="H1",volume_filter="control")},FIRST,43)
+        for j,ratio in enumerate((None,.8,1.4)):
+            at,fs,rows=frame(hour("202201",j))
+            if ratio is not None:
+                fs["USDJPY"]["tick_ratios"]={"H1":ratio}
+            r=run.step(at,fs,rows,"202201",True)
+            self.assertEqual(len(r["scores"]),j)
+            if not j:
+                self.assertEqual(r["reason"],"no_candidate")
+                self.assertFalse(r["accounts"]["fixed"]["legs"])
 
     def test_history_survives_month_boundary_without_current_label(self):
         past=defaultdict(lambda:deque(maxlen=72))
