@@ -30,10 +30,12 @@ def sign(x):
     return (x>0)-(x<0)
 
 
-def factors(data):
+def factors(data,*,observed_window=False):
     result={}
     for s,rows in data.items():
-        if len(rows)!=60 or any(b[0]-a[0]!=60000 for a,b in zip(rows,rows[1:])):
+        # A research window has already been checked against the observation clock.
+        if len(rows)!=60 or (not observed_window and any(
+                b[0]-a[0]!=60000 for a,b in zip(rows,rows[1:]))):
             continue
         p=rows[-1][4]
         atr=mean(max(a[4],b[2])-min(a[4],b[3]) for a,b in zip(rows[-15:],rows[-14:]))
