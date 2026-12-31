@@ -15,3 +15,6 @@ if __name__=="__main__":
     assert trees.fit(data,17)
     pred=trees.predict({i:rows[0][1] for i,rows in data.items()})
     assert set(pred)==set(data) and all(0<=v["risk"]<=1 for v in pred.values())
+
+    from tests_activity_smoke import smoke
+    smoke()
