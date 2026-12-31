@@ -88,5 +88,5 @@ def autopsy(data):
                             ("gain",value),("miss",x if not b["entries"] else None),
                             ("intervention",value-control if control is not None else None)):
             if amount and amount>0:
-                examples[kind].append((amount,meta["start"],meta["anchor"]))
+                examples[kind].append([amount,meta["start"],list(meta["anchor"])])
     return dict(groups=groups,examples={k:sorted(v,reverse=True)[:10] for k,v in examples.items()})
