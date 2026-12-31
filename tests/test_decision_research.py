@@ -57,6 +57,9 @@ class DecisionTests(TestCase):
             path = self.run_stage(decision=dict(primary="edge"))
         v = book.dynamic_review(path)["summary"]["phases"]["validation"]
         self.assertEqual(v["methods"]["passed"]["losses"], 8)
+        rows = v["decision"]["opportunities"]
+        self.assertEqual(sum(r["closed"] for r in rows), sum(r["closed"] for r in v["by_exit"].values()))
+        self.assertTrue(all(row["net_bp"] < 0 for row in rows))
         self.assertEqual(v["methods"]["edge"]["pass"], 8)
         self.assertEqual(v["decision"]["vs_blind"]["passed"]["n"], 8)
 
@@ -122,6 +125,19 @@ class DecisionTests(TestCase):
             return [r["choices"] for r in op.records(result/"decisions.jsonl.gz")]
         self.assertEqual(trace(99),trace(101))
 
+    def test_concentrated_untaken_paths_remain_visible_without_training(self):
+        trial = research.Trial(dict(primary="edge"), 5, 2., 1, [])
+        group = dict(facts=dict(cost="wide", volume="thin"), entries=[(1,False),(2,False)])
+        for day, symbol, net in ((1,"GBPJPY",30),(2,"USDJPY",-10)):
+            trial.audit((hour("202201", day*24),symbol,1,1),group,"TR-20","closed",net,day==1)
+        report = trial.report()["opportunities"][0]
+        self.assertEqual(report["scope"],"outside")
+        self.assertEqual(report["net_bp"],20)
+        self.assertEqual(report["without_best_day_bp"],-10)
+        self.assertEqual(report["without_best_pair_bp"],-10)
+        self.assertEqual(report["clean_bp"],-10)
+        self.assertFalse(trial.rows)
+
     def test_default_shadows_do_not_change_legacy_account(self):
         result = self.run_stage()
         phase = book.dynamic_review(result)["summary"]["phases"]["validation"]
@@ -149,6 +165,24 @@ class FamilyTests(TestCase):
     setUp = notebook.HypothesisLabTests.setUp
     request = notebook.HypothesisLabTests.request
     submit = notebook.HypothesisLabTests.submit
+
+    def test_classification_preserves_original_and_never_prepares(self):
+        batch = self.submit(self.dev)
+        before = lab.event(self.home,batch,"batch")
+        ident = before["items"][0]["id"]
+        request = dict(batch=batch,families={ident:"decision"},reason="reassessed")
+        with self.assertRaises(ValueError):
+            lab.classify(self.home,dict(request,families={}))
+        label = lab.classify(self.home,request)
+        events = lab.registry(self.home)
+        self.assertEqual(lab.tracks(events)["decision"][ident]["classification"],label)
+        self.assertEqual(events[batch],before)
+        self.assertFalse(any(e["kind"]=="prepared" for e in events.values()))
+        executable = self.submit(dict(self.p, family="strategy"))
+        prepared = lab.prepare(self.home, executable)
+        target = lab.event(self.home,executable,"batch")["items"][0]["id"]
+        lab.classify(self.home,dict(batch=executable,families={target:"meta"},reason="reassessed"))
+        self.assertEqual(lab.checked(self.home,prepared)["families"][target],"strategy")
 
     def test_independent_drafts_lineage_and_sealing(self):
         for family in lab.FAMILIES:

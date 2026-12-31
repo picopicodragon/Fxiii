@@ -163,12 +163,28 @@ def family_of(design):
     return "strategy"
 
 
+def classify(home, request):
+    """Annotate existing research without replacing a signed design or authoring a trial."""
+    fields(request, ("batch", "families", "reason"))
+    strings([request["reason"]])
+    original = event(home, request["batch"], "batch")
+    fields(request["families"], {item["id"] for item in original["items"]})
+    if any(value not in FAMILIES for value in request["families"].values()):
+        raise ValueError("family")
+    return save(home, dict(request, kind="classification", **SAFE))
+
+
 def tracks(events):
     grouped = {name: {} for name in FAMILIES}
+    annotations = {}
+    for event_id, item in events.items():
+        if item["kind"] == "classification":
+            for ident, family in item["families"].items():
+                annotations[ident] = family, event_id
     for ident, item in history(events).items():
-        kind = family_of(item["design"])
+        kind, source = annotations.get(ident, (family_of(item["design"]), None))
         grouped[kind][ident] = dict(generation=item["generation"], parents=item["design"]["parents"],
-                                    inferred="family" not in item["design"], reviews=[])
+                                    classification=source, inferred=not source and "family" not in item["design"], reviews=[])
     for event_id, event in events.items():
         if event["kind"] == "review":
             for ident, finding in event["findings"].items():
@@ -186,8 +202,11 @@ def alternatives(plan, packet):
     # Remove one source of information at a time. A matching full model
     # must be present in the experiment for interpreting these contrasts.
     for axis in decisions.AXES:
+        omitted = {axis}
+        if axis in ("cost", "volume"):
+            omitted.add("cost_volume")
         yield "refute", ["counts"], dict(decision=dict(
-            primary="edge", axes=[k for k in decisions.AXES if k != axis]))
+            primary="edge", axes=[k for k in decisions.AXES if k not in omitted]))
     if exit_book.SWITCH not in packet["exits"]:
         yield "exit", ["counts"], dict(exits=packet["exits"]+[exit_book.SWITCH])
     for axis, value in (("target", 3), ("stop", 2), ("delay", 6)):
@@ -466,7 +485,10 @@ def prepare(home, batch_id, *, verify=None):
                 raise ValueError("changed_plan")
         return verify
     plans = {name: d.seal(spec, home) for name, spec in jobs.items()}
-    return save(home, dict(kind="prepared", batch=batch_id, plans=plans, pending=pending, **SAFE))
+    groups = tracks(registry(home))
+    families = {i: kind for kind, members in groups.items() for i in members if i in plans or i in pending}
+    return save(home, dict(kind="prepared", batch=batch_id, plans=plans, pending=pending,
+                           families=families, **SAFE))
 
 
 def checked(home, ident):
@@ -487,7 +509,7 @@ def run_batch(home, ident, workers):
 def compare(home, ident):
     prepared = checked(home, ident)
     rows = {}
-    registry_items = history(registry(home)) if "batch" in prepared else {}
+    families = prepared.get("families", {})
     for name, source in prepared["plans"].items():
         plan, report = archive(home, source)
         if plan["version"] != replay.VERSION or not report["account"]:
@@ -500,8 +522,8 @@ def compare(home, ident):
                           completion=phase["completion"], challenges=report["challenges"])
         if "decision" in phase:
             rows[name]["decision"] = phase["decision"]
-        if name in registry_items:
-            rows[name]["family"] = family_of(registry_items[name]["design"])
+        if name in families:
+            rows[name]["family"] = families[name]
     control_row = rows["control"]
     for name, row in rows.items():
         if name != "control":
@@ -530,7 +552,7 @@ def main():
     action = cli.add_mutually_exclusive_group(required=True)
     for name in ("brief", "prepare", "compare", "run-batch", "show"):
         action.add_argument("--"+name)
-    for name in ("register", "review"):
+    for name in ("register", "review", "classify"):
         action.add_argument("--"+name, type=Path)
     cli.add_argument("--workers", type=int, choices=(1, 2, 3))
     cli.add_argument("--family", choices=FAMILIES)
@@ -542,6 +564,8 @@ def main():
         cli.error("--family requires --brief")
     if args.brief is not None:
         output = brief(home, args.brief, args.family)
+    elif args.classify:
+        output = classify(home, book.read(args.classify))
     elif args.register:
         output = register(home, book.read(args.register))
     elif args.prepare is not None:

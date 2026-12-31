@@ -69,6 +69,7 @@ class Trial:
         self.rows = defaultdict(dict)
         self.reasons = Counter()
         self.margins = Counter()
+        self.audit_rows = defaultdict(Counter)
         self.mix = defaultdict(Counter)
         self.totals = defaultdict(Counter)
         self.joint = defaultdict(dict)
@@ -253,6 +254,41 @@ class Trial:
         if "blind" in choices:
             self.joint[at] = dict.fromkeys(choices)
 
+    def audit(self, key, group, arm, status, net, touched):
+        # Distinct physical paths only. Keep diagnostics out of model inputs.
+        at, symbol, side, rep = key
+        f = group["facts"]
+        scope = "eligible" if any(t[-1] for t in group["entries"]) else "outside"
+        band = (scope, f["cost"], f["volume"], arm)
+        row = self.audit_rows[band]
+        row[status] += 1
+        if net is None:
+            return
+        row["net"] += net
+        row["wins"] += int(net > 0)
+        if not touched:
+            row["clean"] += 1
+            row["clean_bp"] += net
+        row["day/"+str(mt.broker_time(at)//86400)] += net
+        row["pair/"+symbol] += net
+
+    def opportunities(self):
+        output = []
+        for (scope, cost, volume, arm), row in sorted(self.audit_rows.items()):
+            n = row["closed"]
+            item = dict(scope=scope, cost=cost, volume=volume, exit=arm,
+                        closed=n, wins=row["wins"], missing_entry=row["missing_entry"],
+                        unresolved=row["unresolved"], censored=row["censored"],
+                        clean=row["clean"], clean_bp=row["clean_bp"])
+            if n:
+                item.update(mean=row["net"]/n, net_bp=row["net"], stress3_bp=row["net"]-2*n*self.fee)
+                for name in ("day", "pair"):
+                    values = [v for k, v in row.items() if k.startswith(name+"/")]
+                    item[name+"_count"] = len(values)
+                    item["without_best_"+name+"_bp"] = row["net"]-max(values) if len(values)>1 else None
+            output.append(item)
+        return output
+
     def finish(self, at, name, choice, bp, status):
         row = self.totals[name]
         if bp is not None:
@@ -285,7 +321,8 @@ class Trial:
         for name, counts in self.mix.items():
             row = self.totals[name]
             def without(prefix):
-                return row["net"]-max((v for k,v in row.items() if k.startswith(prefix)), default=0.)
+                values = [v for k,v in row.items() if k.startswith(prefix)]
+                return row["net"]-max(values) if len(values)>1 else None
             complete = not any(row[k] for k in ("missing_entry", "unresolved", "censored"))
             rows[name] = dict(mix=counts, share=max(counts.values())/sum(counts.values()),
                               complete=complete, stress3_bp=row["stress"],
@@ -293,4 +330,5 @@ class Trial:
                               without_best_day_bp=without("day/"), without_best_pair_bp=without("pair/"))
         return dict(primary=self.cfg["primary"], control_seed=self.seed, observations=self.observations,
                     diagnostics=rows, reasons=self.reasons, vs_blind=dict(self.deltas),
+                    opportunities=self.opportunities(),
                     transitions=self.transitions, cost_bands=self.margins, drivers=dict(self.attribution))

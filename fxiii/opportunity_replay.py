@@ -316,7 +316,7 @@ class Research:
                 self.methods[method]["pass"]+=1
         return choices
 
-    def finish(self,key,arm,status,net=None,learn=True):
+    def finish(self,key,arm,status,net=None,learn=True,touched=False):
         at,s,side,rep=key
         group=self.pending[key]
         if arm not in group["expected"] or arm in group["done"]:
@@ -324,6 +324,8 @@ class Research:
         group["done"][arm]=net
         if self.trial and learn and net is not None:
             group["usable"][arm]=net
+        if self.trial and self.model is not None:
+            self.trial.audit(key,group,arm,status,net,touched)
         accumulate(self.physical[arm],status,net)
         choices=group["choices"]
         matches={}
@@ -390,7 +392,8 @@ class Research:
                 part=self.pending[key]["partial"]
                 part[arm]+=e["bp"]
                 if e["closed"]:
-                    self.finish(key,arm,"closed",part[arm],row["valid"])
+                    self.finish(key,arm,"closed",part[arm],row["valid"],
+                                bool(e.get("gap_minutes") or e.get("entry_delay") or e.get("window_gaps")))
 
     def report(self):
         if self.pending or self.counts["hypotheses"]!=sum(self.counts[k] for k in
