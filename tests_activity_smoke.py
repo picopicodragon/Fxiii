@@ -15,7 +15,7 @@ from fxiii import activity_replay as sim, episode_market as market
 from fxiii import mt4_bars as mt
 
 
-def scenario(rising):
+def scenario(rising, paired=False):
     frame = pd.read_csv(BytesIO(b"20240109 100000001,100.0,100.01,0\n20240109 100000002,100.1,100.11,0\n"),
                         header=None,usecols=[0,1,2],thousands=" ",dtype={0:"int64",1:"float64",2:"float64"})
     quotes_min = quotes.minutes(frame,"202401")
@@ -35,11 +35,19 @@ def scenario(rising):
     assert sim.align([bar],tape)[0][6]==100.01
     assert sim.align([[at+1,*bar[1:]]],tape)[0][6] is None
     phases = study.prior.PHASES
-    cfg = dict(version=study.VERSION,initial=1000000.,fee=2.1,switch=.2,friction=.2,
+    cfg = dict(version=study.VERSION,macro_snapshot=None,initial=1000000.,fee=2.1,switch=.2,friction=.2,
                months={p:["202401"] for p in phases},symbols={p:["USDJPY"] for p in phases},
                rules=[asdict(r) for r in study.pol.designs(2)],parent="p",tape="q",embargo=1,**study.lab.SAFE)
     with TemporaryDirectory() as tmp:
         home = Path(tmp)
+        if paired:
+            from hashlib import sha256
+            raw = study.d.encode([dict(at=at,until=at+3600,id="macro:synthetic",
+                                      legs=dict(USD=["UP",.7],JPY=["DOWN",.6]))])
+            cfg["macro_snapshot"] = sha256(raw).hexdigest()
+            cache = home/"macro-snapshots"
+            cache.mkdir()
+            (cache/(cfg["macro_snapshot"]+".json")).write_bytes(raw)
         root = home/"episodes"/"p"/"result"
         files = {}
         view = market.View(100.03 if rising else 100.,1.,1,1,1,1,1.,False,.5,.1,0.,1.,3,7,[])
@@ -70,6 +78,11 @@ def scenario(rising):
             result = study.review(home,key)
             assert result["phases"]["validation"]["episodes"]==1
             full = result["phases"]["validation"]["books"]["full"]
+            coverage = result["phases"]["validation"]["coverage"]
+            assert coverage["observations"]>0
+            assert coverage["mode"]==("paired_inputs" if paired else "quant_only"),coverage
+            if not paired:
+                assert full["stats"]==result["phases"]["validation"]["books"]["quant_only"]["stats"]
             if rising:
                 assert full["stats"]["trades"]==1,full
                 assert full["counts"]["entry"]==1 and full["counts"]["thesis_end"]==1,full
@@ -80,6 +93,7 @@ def scenario(rising):
 def smoke():
     scenario(False)
     scenario(True)
+    scenario(True,paired=True)
 
 
 if __name__=="__main__":
