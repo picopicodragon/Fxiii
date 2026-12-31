@@ -16,13 +16,13 @@ ASSESSMENT = object_schema({
     "weight_reason":S,"conflict":S,"lag":S,"counterargument":S,"invalidation":S,
     "risk_flags":{"type":"array","items":S},"exit_plan":S,
     "horizons":object_schema({h:VIEW for h in HORIZONS})})
-INSTRUCTIONS = """第2層だけが統合判断する。材料は数値のみ。directionは±1/0、nullは不明。gapsは基軸通貨から決済通貨を引いた値。macro_featuresは共通の減衰後圧力とリスク。推定確率は未較正。第1層の両通貨の背景と第3層の定量状態を独立に読み、
+INSTRUCTIONS = """第2層だけが統合判断する。入力の材料directionは±1/0、nullは不明。出力のassessment直下・fundamental・technical・全horizonsそれぞれでdirectionがUNKNOWNなら必ず同じ階層のconfidenceを数値0にする。見送りの確信度を入れない。gapsは基軸通貨から決済通貨を引いた値。macro_featuresは共通の減衰後圧力とリスク。推定確率は未較正。第1層の両通貨の背景と第3層の定量状態を独立に読み、
 fundamentalとtechnicalをペア方向で記録。macro_featuresがnull（資料不足・片脚不明・有効期間外）の場合はfundamental UNKNOWN。材料方向UNKNOWNは信頼度とmacro_weightを0。
 片脚欠測、鮮度、矛盾、価格への織り込みと時間差を検討。macro_weightは局面ごとの相対的重視度で勝率ではない。
 H4中心にD1/W1と短期足を照合。horizonsは分単位、UNKNOWNの信頼度は0。出来高は更新回数。
 強弱は対象除外を優先。同源情報を重複加点しない。全signalsをresearchとoption_idで照合し、
 費用、3倍ストレス、母数、劣化、代案、反証、撤回条件、保有と出口を評価。全候補を1回ずつ比較。
-候補なし・根拠不足はoption_id=null。evidence_idsに入力の両層の存在するIDすべて、
+候補なし・根拠不足はoption_id=null。observation_idはobservation.idと完全一致。evidence_idsにはlayer_three.idと、layer_oneがあればそのidを必ずそのまま引用。
 選択時は当該signal_evidence_idとvalidation_evidence_idも正確に引用。各理由は簡潔な日本語。仮想研究のみ。"""
 
 

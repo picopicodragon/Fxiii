@@ -84,13 +84,27 @@ def scenario(rising, paired=False):
             if rising and not paired:
                 from fxiii import macro_lab as lab
                 with patch.object(lab,"ProcessPoolExecutor",ThreadPoolExecutor):
-                    for mode in ("stress","diagnostic","grid"):
-                        key=lab.run(home,"p","q","n",2,1,mode,0,1,1)
+                    for mode in ("stress","diagnostic","grid","screen","factorial"):
+                        key=lab.run(home,"p","q","n",2,1,mode,0,1,1,"USDJPY")
+                        folder=home/"macro-experiments"/mode/key
+                        packet=lab.verify(folder)
+                        assert packet["future_labels"]==(mode=="diagnostic")
+                        assert not packet["promotable"]
                         report=study.book.read(home/"macro-experiments"/mode/key/"report.json")
                         assert not report["experiment"]["promotable"]
                         rows=report["phases"]["validation"]
                         assert len(rows)==len(report["experiment"]["names"])*len(report["experiment"]["policies"])
                         assert all(r["episodes"]==1 for r in rows)
+                        if mode in ("screen","factorial"):
+                            assert len(report["analysis"]["validation"]["effects"]["full"])==36
+                        if mode=="grid":
+                            (folder/"codex.json").write_text("{}")
+                            try:
+                                lab.verify(folder)
+                            except ValueError:
+                                pass
+                            else:
+                                raise AssertionError("tampering not rejected")
                         if mode=="stress":
                             assert all(r["delta"]==0 for r in rows if r["scenario"]=="stale")
                 tape["bc"][dates==at+14340]+=1

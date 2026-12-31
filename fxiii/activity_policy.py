@@ -121,13 +121,14 @@ def rank(x,rule):
             edge += .12*x.support
     # L2 is the first consumer of both sources. Never convert missing news to a vote.
     if x.macro is not None and rule.macro_weight:
-        conflict = edge*x.macro<0
+        pressure = -x.macro if rule.name=="macro_contrary" else x.macro
+        conflict = edge*pressure<0
         weight = rule.macro_weight
         if conflict and rule.name=="conflict_fade":
             weight = .8
         elif x.state=="shock":
             weight *= .5
-        edge = (1-weight)*edge+weight*x.macro
+        edge = (1-weight)*edge+weight*pressure
         if conflict and rule.name=="conflict_wait":
             edge = 0.
             return -1.,x.ev,x

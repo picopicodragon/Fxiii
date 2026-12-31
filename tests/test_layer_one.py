@@ -24,6 +24,41 @@ ATOM = """<feed xmlns="urn:test"><entry><title>BOJ decision</title>
 
 
 class LayerOneTests(unittest.TestCase):
+    def test_partial_assessment_requires_valid_evidence(self):
+        rows={c:dict(bias="UNKNOWN",confidence=0,reason="none",citations=[],scores=[]) for c in l1.CURRENCIES}
+        rows["USD"]=dict(bias="UP",confidence=.6,reason="supported",citations=[0],scores=["policy:50"])
+        rows["JPY"]=dict(rows["USD"])
+        rows["EUR"]=dict(rows["USD"],scores=["invalid:3"])
+        data=dict(headlines=[dict(currencies=["USD"])])
+        raw=dict(currencies=rows,risks=[],counterargument="test",
+                 scenarios=[dict(driver="d",impact="i",duration="t",refutation="r")]*2)
+        clean,rejected=l1.isolate(raw,data)
+        self.assertEqual(rejected,{"JPY":"unsupported_bias","EUR":"score_key"})
+        self.assertEqual(clean["currencies"]["USD"],rows["USD"])
+        self.assertEqual(clean["currencies"]["JPY"]["bias"],"UNKNOWN")
+        self.assertEqual(rows["JPY"]["bias"],"UP")
+        with self.assertRaises(ValueError):
+            l1.isolate(dict(raw,scenarios=[]),data)
+        with self.assertRaises(ValueError):
+            l1.isolate(raw,dict(headlines=[dict(currencies=[])]))
+
+    def test_settlement_before_receipts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            fixture(root/"bridge")
+            rt=Runtime(root)
+            events=[]
+            from fxiii.runtime import collect
+            def receipt(*args,**kwargs):
+                events.append("collect")
+                return collect(*args,**kwargs)
+            with patch.object(rt,"settle",side_effect=lambda now: events.append("settle") or 0), \
+                 patch("fxiii.runtime.collect",side_effect=receipt):
+                result=rt.cycle(root/"bridge",2.5,clock=lambda:NOW)
+            self.assertEqual(events,["settle","collect"])
+            self.assertGreater(result["claimed"],0)
+            self.assertFalse(result["execution"])
+
     def test_restricted_observations(self):
         rows = list(feeds.articles("Fed",RSS,NOW))
         self.assertEqual(len(rows),1)

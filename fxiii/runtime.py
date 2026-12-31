@@ -17,7 +17,7 @@ from .derived.registry import placement
 from .derived import volume, relative
 from .market_feed import collect,default_root,expected_session
 from .selection import run as select, AISelector, candidates_from_ledger
-from . import layer_one, layer_two, layer_three, public_macro
+from . import layer_one, layer_two, layer_three, public_macro, fundamentals
 
 # Fixed diversified starting anchors, not a ranking and no activation of any trade.
 # Only a bounded subset is registered in the new prospective ledger.
@@ -41,6 +41,14 @@ ANCHORS=(
 VOLUME_ANCHORS=tuple(f"recorded/volume/{family}/15/independent"
                      for family in volume.FAMILIES if family not in ("V_BREAKOUT","V_DIVERGENCE","V_FUTURES_OI"))+tuple(
     f"recorded/relative_volume/{family}/M15/{basis}" for family in relative.FAMILIES[:8] for basis in ("raw","seasonal"))
+
+
+def review_priority(queue, symbol, active, last, claimed):
+    """Use paired evidence only to break equal priority and age, without excluding missing inputs."""
+    urgent,previous,_=queue.priority(symbol,last)
+    obs,data=claimed[symbol]
+    paired=fundamentals.evaluate(data.get("macro"),symbol,obs.received) is not None
+    return (symbol not in active,urgent,previous,not paired,symbol)
 
 
 class Runtime:
@@ -141,6 +149,9 @@ class Runtime:
         return count
     def cycle(self,bridge,spread_cap,*,clock=time.time,provider2=None,settings2=None,exploratory=False,cloud_provider=None,idle_reason=None):
         require(finite(spread_cap) and 0<spread_cap<=10,"invalid_research_spread")
+        # Mature historical outcomes before acquiring a short-lived decision quote.
+        settled=self.settle(clock())
+        self.ledger.tick(clock())
         started=clock()
         key,quotes,snapshot = currency.observe(bridge,self.root/"currency.sqlite3",clock)
         history,activity,stats={},{},{}
@@ -160,20 +171,23 @@ class Runtime:
         market_peers=peers
         peers={s:{f:{**r,"bars":r["bars"][-30:]} for f,r in series.items()
                   if f=="M15" or (not quotes and f=="H1")} for s,series in peers.items()}
-        settled=self.settle(clock())
-        self.ledger.tick(clock())
         claimed = {}
         try:
             current = layer_one.latest(self.macro,started) if public_macro.approved(self.root,"openai_analysis") else None
         except (ValueError, sqlite3.Error, OSError, KeyError, TypeError):
             current = None
             self.macro_health = "archive_error"
+        if current and self.macro_health=="unavailable":
+            self.macro_health="restored_partial" if current.get("rejected") else "restored"
         forecast_counts = Counter()
+        expired=0
         for s,d in feed["observations"].items():
             now=clock()
             obs=Observation(**d["observation"])
             try:obs.validate(now)
-            except ValueError:continue
+            except ValueError:
+                expired+=1
+                continue
             if not self.claim_cycle(obs,now):continue
             d["macro"] = layer_one.pair_context(current,s,obs.received) if current and current["valid_until"]>now else None
             d["changes"] = layer_three.transitions(self.l3_state,s,d["frames"],(obs.bid+obs.ask)/2,d.get("carry"))
@@ -249,7 +263,7 @@ class Runtime:
             if symbols:
                 if not hasattr(self,"last_review"):
                     self.last_review={}
-                ai_symbol=min(symbols,key=lambda s:(s not in active,self.review_queue.priority(s, self.last_review)))
+                ai_symbol=min(symbols,key=lambda s:review_priority(self.review_queue,s,active,self.last_review,claimed))
                 self.last_review[ai_symbol]=started
         # Write the scheduled decision last so the dashboard shows the model's actual review.
         for s in sorted(claimed, key=lambda symbol: symbol == ai_symbol):
@@ -313,6 +327,7 @@ class Runtime:
                 "abstention":study,"tick_volume":stats,
                 "registered_anchor_count":len(registered),"quotes_recorded":quote_count,"research_evaluations":dict(evaluations),
                 "forecast_counts":dict(forecast_counts),"currency":snapshot,
+                "claimed":len(claimed),"invalid_observations":expired,
                 "settled_paths":settled,"selection_count":sum(x.get("strategy_id") is not None for x in decisions),
                 "selection_reasons":dict(Counter(x["reason"] for x in decisions)),"account_risk_complete":False,"execution":False}
 
