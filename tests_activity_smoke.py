@@ -15,7 +15,7 @@ from fxiii import activity_replay as sim, episode_market as market
 from fxiii import mt4_bars as mt
 
 
-def smoke():
+def scenario(rising):
     frame = pd.read_csv(BytesIO(b"20240109 100000001,100.0,100.01,0\n20240109 100000002,100.1,100.11,0\n"),
                         header=None,usecols=[0,1,2],thousands=" ",dtype={0:"int64",1:"float64",2:"float64"})
     quotes_min = quotes.minutes(frame,"202401")
@@ -23,12 +23,15 @@ def smoke():
     at = 1704844800
     dates = np.arange(at-7*604800,at+86400,60)
     tape = np.rec.fromarrays([dates,*[np.full(len(dates),p) for p in
-                (100.,100.05,99.95,100.,100.01,100.06,99.96,100.01)],np.full(len(dates),2)],
+                (100.,100.05,99.95,100.03,100.01,100.06,99.96,100.04)],np.full(len(dates),2)],
                 names=quotes.FIELDS)
+    if not rising:
+        tape['bc'] = 100.
+        tape['ac'] = 100.01
     server = np.array([mt.broker_time(int(t)) for t in dates])
     ctx = {s:inp.group(tape,server,mt.SECONDS[s]) for s in ("H1","H4","D1","W1")}
     assert inp.context(ctx,mt.broker_time(at),None) is not None
-    bar = [at,100.,100.05,99.95,100.,0]
+    bar = [at,100.,100.05,99.95,100.03 if rising else 100.,0]
     assert sim.align([bar],tape)[0][6]==100.01
     assert sim.align([[at+1,*bar[1:]]],tape)[0][6] is None
     phases = study.prior.PHASES
@@ -39,7 +42,7 @@ def smoke():
         home = Path(tmp)
         root = home/"episodes"/"p"/"result"
         files = {}
-        view = market.View(100.,1.,1,1,1,1,1.,False,.5,.1,0.,1.,3,7,[])
+        view = market.View(100.03 if rising else 100.,1.,1,1,1,1,1.,False,.5,.1,0.,1.,3,7,[])
         control = dict(net=0.,entries=0,fees=0.,counts={},dd=0.,peak=0.,floor=0.,exits=[],censor="")
         for phase in phases:
             (root/phase).mkdir(parents=True)
@@ -66,7 +69,17 @@ def smoke():
             key = study.run(home,"p","q","n",2,1)
             result = study.review(home,key)
             assert result["phases"]["validation"]["episodes"]==1
-            assert result["phases"]["validation"]["books"]["full"]["stats"]["trades"]==1
+            full = result["phases"]["validation"]["books"]["full"]
+            if rising:
+                assert full["stats"]["trades"]==1,full
+                assert full["counts"]["entry"]==1 and full["counts"]["thesis_end"]==1,full
+            else:
+                assert full["stats"]["trades"]==0 and full["counts"]["skip_edge"]>0,full
+
+
+def smoke():
+    scenario(False)
+    scenario(True)
 
 
 if __name__=="__main__":
