@@ -1,568 +1,471 @@
-"""Independent paper paths, frozen selection and constrained execution research."""
-from collections import Counter, defaultdict
-from concurrent.futures import ProcessPoolExecutor
-from contextlib import ExitStack
-from hashlib import sha256
-from math import sqrt
-from pathlib import Path
-from tempfile import TemporaryDirectory
-import gzip
+"""Fixed-window, local, research-only discovery. No order or candidate writes."""
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from itertools import combinations
+from statistics import mean, median, correlation
+from types import SimpleNamespace
 import json
+import math
+import sqlite3
+import time
 
-from . import continuous as sim, continuous_replay as previous, dynamic_l2 as d
-from . import exit_book as law, mt4_bars as mt, codex_research as book
+from . import panel
+from .contracts import finite
+from .journal import canonical
+from .selection import digest
 
-VERSION="dynamic-4"
-BASE="ATR_BRACKET"
-
-
-def locked(spec,home):
-    prior=previous.locked(spec,home)
-    code=sha256(prior["code"].encode()+Path(__file__).read_bytes()).hexdigest()
-    return dict(prior,version=VERSION,code=code,coverage="panel_both_sides",
-                objective="discover",comparison=BASE if BASE in prior["exits"] else None)
-
-
-def seal(spec,home):
-    raw=d.encode(locked(spec,home))
-    key=sha256(raw).hexdigest()
-    folder=home/"dynamic"/key
-    folder.mkdir(parents=True,exist_ok=True)
-    path=folder/"plan.json"
-    if not path.exists():
-        with path.open("xb") as out:
-            out.write(raw)
-    if path.read_bytes()!=raw:
-        raise ValueError("changed_plan")
-    return key
-
-
-def splits(spec,cfg):
-    phases=defaultdict(list)
-    for m in sorted(spec["plans"]):
-        phase=("validation" if m>=spec["validation"] else "tuning"
-               if cfg["tune"] and m>=cfg["tune"] else "training")
-        phases[phase].append(m)
-    return dict(phases)
+DAY = 86400
+PERIOD = 28*DAY
+WORKER = ThreadPoolExecutor(max_workers=1,thread_name_prefix="discovery")
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS samples(
+ stream TEXT, ident INTEGER, symbol TEXT, at REAL, features TEXT,
+ PRIMARY KEY(stream,ident,symbol));
+CREATE INDEX IF NOT EXISTS by_time ON samples(at);
+CREATE TABLE IF NOT EXISTS universe_quotes(
+ symbol TEXT, at REAL, origin REAL, bid REAL, ask REAL, PRIMARY KEY(symbol,at));
+CREATE TABLE IF NOT EXISTS runs(
+ id INTEGER PRIMARY KEY, frozen REAL, cutoff REAL, trials INTEGER, summary TEXT);
+CREATE TABLE IF NOT EXISTS hypotheses(
+ run INTEGER, code TEXT, rule TEXT, training TEXT, shortlisted INTEGER,
+ holdout TEXT, forward TEXT, status TEXT, PRIMARY KEY(run,code));
+CREATE TABLE IF NOT EXISTS reviews(
+ run INTEGER, provider TEXT, role TEXT, prompt TEXT, PRIMARY KEY(run,provider));
+"""
 
 
-def clock(spec,months,phase,cfg,study):
-    """Monotone within each independent phase. No deadline on open paths."""
-    end=mt.utc_time(mt.period_range(months[-1])[1])
-    cutoff=end-cfg["embargo"]*3600
-    for j,month in enumerate(months,1):
-        src=d.c.load_plan(spec["plans"][month])["source"]
-        start,stop=mt.period_range(month)
-        frames=mt.month_frames(src["dataset"],month,src.get("volume"),
-                               src.get("volume_scope","exact"),src.get("symbols"),True)
-        lookup={at:(fs,rows) for at,fs,rows in frames}
-        if not lookup or len(lookup)!=len(frames) or any(
-                t%3600 or not start<=mt.broker_time(t)<stop for t in lookup):
-            raise ValueError("month_clock")
-        with ExitStack() as stack:
-            readers={}
-            for at in range(mt.utc_time(start),mt.utc_time(stop),3600):
-                valid=phase=="validation" or at+3600<=cutoff
-                if at in lookup:
-                    fs,rows=lookup[at]
-                elif study.active:
-                    fs={}
-                    needed={o.symbol for o,_,_,_ in study.active}
-                    for s in needed:
-                        if s not in readers and s in src.get("symbols",mt.PAIRS):
-                            readers[s]=stack.enter_context(mt.reader(src["dataset"],s))
-                    rows=previous.carry_rows(readers,needed,at)
-                else:
+def readonly(path):
+    db = sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=2)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def features(symbol, at, quote, snapshot, evidence=()):
+    bid,ask=quote["bid"],quote["ask"]
+    x={"spread":20000*(ask-bid)/(ask+bid),"utc_hour":int(at//3600)%24}
+    for item in evidence:
+        facts=item["facts"]
+        if item["received"]<=at and item["origin"]<=at:
+            for frame,values in facts.get("tick_volume",{}).items():
+                for name,value in values.items():
+                    if type(value) in (float,int):
+                        basis="seasonal" if values.get("seasonal") else "raw"
+                        x[f"volume_{basis}_{name}_{frame}"]=value
+        f=facts.get("frame")
+        if f and item["received"]<=at and item["origin"]<=at:
+            x["return_"+f]=facts["return_20_bp"]
+            x["trend_"+f]=facts["shape"].get("trend_span_ranges")
+            x["ticks_"+f]=facts["tick_activity"].get("tick_change_pct")
+    panel_quotes=snapshot.get("quotes",{})
+    frames=panel_quotes.get(symbol,{}).get("frames",{})
+    for frame in ("M15","H1","H4"):
+        data=snapshot.get("frames",{}).get(frame,{})
+        x["peer_"+frame]=data.get("independent",{}).get(symbol)
+        if frame in frames:
+            bars=frames[frame]
+            x["move_"+frame]=10000*math.log(bars[-1][1]/bars[0][1])
+            x["impulse_"+frame]=10000*math.log(bars[-1][1]/bars[-2][1])
+    target=frames.get("H1",[])
+    for peer,q in panel_quotes.items():
+        if peer==symbol:
+            continue
+        bars=q["frames"].get("M15")
+        if bars:
+            x["lead_"+peer]=10000*math.log(bars[-1][1]/bars[-2][1])
+        other=q["frames"].get("H1",[])
+        if len(target)>=13 and [t for t,c in target]==[t for t,c in other]:
+            def changes(series):
+                return [math.log(b[1]/a[1]) for a,b in zip(series,series[1:])]
+            a,b=changes(target),changes(other)
+            try:
+                x["decouple_"+peer]=correlation(a[-6:],b[-6:])-correlation(a[:-6],b[:-6])
+            except ValueError:
+                pass
+    return {k:round(v,6) for k,v in x.items() if finite(v)}
+
+
+def load_samples(db,root,cutoff):
+    # Consume only completed writes; observation ids and snapshot minutes are immutable.
+    with closing(readonly(root/"currency.sqlite3")) as market:
+        last=db.execute("SELECT coalesce(max(ident),-1) FROM samples WHERE stream='panel'").fetchone()[0]
+        for row in market.execute("SELECT * FROM snapshots WHERE minute>? AND at<=? ORDER BY minute LIMIT 1440",
+                                  (last,cutoff)):
+            snapshot=json.loads(row["data"])
+            for symbol,q in snapshot["quotes"].items():
+                at=row["at"]
+                if not 0<=at-q["quote_at"]<=60:
                     continue
-                yield at,fs,rows,valid
-        print(phase,month,j,len(months),round(100*j/len(months),2),flush=True)
-        del lookup,frames
+                db.execute("INSERT OR IGNORE INTO universe_quotes VALUES(?,?,?,?,?)",
+                           (symbol,at,q["quote_at"],q["bid"],q["ask"]))
+                if row["minute"]%15==0:
+                    x=features(symbol,at,q,snapshot)
+                    db.execute("INSERT OR IGNORE INTO samples VALUES('panel',?,?,?,?)",
+                               (row["minute"],symbol,at,canonical(x)))
+        with closing(readonly(root/"abstention.sqlite3")) as cases, closing(readonly(root/"journal.sqlite3")) as audit:
+            start=db.execute("SELECT coalesce(max(ident),0) FROM samples WHERE stream='empty'").fetchone()[0]
+            rows=cases.execute("""SELECT c.* FROM cases c JOIN paths p USING(id) WHERE c.id>? AND
+                c.options=0 AND c.at<=? AND p.horizon=900 ORDER BY c.id LIMIT 3000""",(start,cutoff)).fetchall()
+            if not rows:
+                return
+            inputs={}
+            for row in audit.execute("""SELECT at,payload FROM decisions WHERE layer='INPUT'
+                    AND at BETWEEN ? AND ?""",(rows[0]["at"]-121,cutoff)):
+                data=json.loads(row["payload"])
+                inputs[data["observation"]["id"]]=(row["at"],data)
+            for row in rows:
+                if row["observation"] not in inputs:
+                    continue
+                received,data=inputs[row["observation"]]
+                at=row["at"]
+                obs=data["observation"]
+                if not obs["received"]<=received<=at or obs["symbol"]!=row["symbol"]:
+                    continue
+                snap=market.execute("""SELECT data FROM snapshots WHERE minute BETWEEN ? AND ?
+                    AND at<=? AND at>=? ORDER BY minute DESC LIMIT 1""",
+                    (int(received//60)-2,int(received//60),received,received-90)).fetchone()
+                x=features(row["symbol"],at,obs,json.loads(snap[0]) if snap else {},data["evidence"].values())
+                db.execute("INSERT OR IGNORE INTO samples VALUES('empty',?,?,?,?)",
+                           (row["id"],row["symbol"],at,canonical(x)))
 
 
-def groups(panel):
-    """Only these three fields change the physical path at unit size."""
-    shapes=defaultdict(list)
-    for i,x in panel.items():
-        shapes[x["delay"],x["stop"],x["target"]].append(i)
-    return {ids[0]:ids for ids in shapes.values()}
-
-
-def physical(fs,panel,reps,arms,contexts,fee):
-    for s in fs:
-        for i in reps:
-            for side in (-1,1):
-                o=sim.Offer(i,s,side,"raw",False,fs[s]["regime"],0.,panel[i]["delay"],1.)
-                for arm in arms:
-                    if all(contexts[s].get(k) is not None for k in law.required(arm)):
-                        yield o,arm,False,fee,1.
-
-
-def record(stream,row):
-    stream.write(d.encode(row)+b"\n")
-
-
-def scan(folder,home,plan,phase,months):
-    """Shard by disjoint phases only, never by an arbitrary holding cutoff."""
-    panel,arms,cfg,extras,_=previous.inputs(plan["spec"],home)
-    reps=groups(panel)
-    study=sim.Study(panel,arms,plan["spec"]["seed"],cfg,plan["fee"])
-    study.boundary(phase)
-    count=Counter()
-    prior={}
-    symbol_hours=Counter()
-    with TemporaryDirectory(dir=folder) as temp:
-        path=Path(temp)/"part"/"ledger.gz"
-        path.parent.mkdir()
-        with gzip.GzipFile(filename=str(path),mode="wb",compresslevel=2,mtime=0) as stream:
-            for at,fs,rows,valid in clock(plan["spec"],months,phase,cfg,study):
-                evidence=sim.observe(at,fs,{})
-                contexts={s:sim.context(r,extras.get(str(at),{}).get(s),prior.get(s))
-                          for s,r in evidence.items()}
-                prior={s:r["volume"].get("H1") for s,r in evidence.items()}
-                orders=[]
-                if valid:
-                    symbol_hours.update(fs.keys())
-                    count["panel_paths"]+=len(fs)*len(panel)*2*len(arms)
-                    count["unique_paths"]+=len(fs)*len(reps)*2*len(arms)
-                    orders=list(physical(fs,panel,reps,arms,contexts,study.fee))
-                    count["attempted"]+=len(orders)
-                # Same fills, gaps, partial exits and stops as paper replay. Never fund these.
-                events=study.process(at,fs,rows,contexts,orders,learn=False,matched=False)
-                for e in events:
-                    count[e.get("status","closed" if e.get("closed") else "partial")]+=1
-                record(stream,dict(at=at,fs=fs,valid=valid,events=events))
-            live=[(p.decision,o.symbol,o.side,o.i,p.arm,p.opened,p.remaining,p.realized)
-                  for o,p,_,_ in study.active]
-            count["censored"]=len(live)
-            count["missing_evidence"]=count["unique_paths"]-count["attempted"]
-            if count["attempted"]!=sum(count[k] for k in ("closed","missing_entry","unresolved","censored")):
-                raise ValueError("path_balance")
-            record(stream,dict(censored=live))
-        summary=dict(plan=folder.name,phase=phase,counts=count,symbol_hours=symbol_hours,
-                     sha=d.digest_file(path),months=months)
-        (path.parent/"manifest.json").write_bytes(d.encode(summary))
-        path.parent.rename(folder/phase)
-    return summary
-
-
-def shard(folder,phase,months):
-    directory=folder/phase
-    info=book.read(directory/"manifest.json")
-    if (info["months"]!=months or info["plan"]!=folder.name or info["phase"]!=phase or
-            d.digest_file(directory/"ledger.gz")!=info["sha"]):
-        raise ValueError("changed_shard")
-    return info
-
-
-def records(path):
-    with gzip.open(path,"rb") as f:
-        for line in f:
-            yield json.loads(line)
-
-def classify(at,fs,panel,seed,cfg,learned):
-    """Apply eligibility as a label. Currency conversion belongs to the account."""
-    evidence=sim.observe(at,fs,learned)
-    reasons=Counter()
-    eligible={(o.symbol,o.side,o.i):o for o in sim.options(
-        at,evidence,panel,seed,cfg["rules"],reasons,research=True)}
-    tags={}
-    for s,r in evidence.items():
-        for side in (-1,1):
-            for i,x in panel.items():
-                k=(s,side,i)
-                signal=r["votes"].get(x["signal"])
-                relation=("missing" if signal is None else "neutral" if not signal else
-                          "agree" if signal==side else "oppose")
-                volume=r["volume"].get(x.get("volume_tf","H1"))
-                tags[k]=(i,r["regime"],relation,mt.aligned(r["frames"],side,"aligned"),
-                         "unknown" if volume is None else "high" if volume>1 else "low",
-                         k in eligible)
-    return evidence,tags,eligible,reasons
-
-
-def accumulate(counter,status,net):
-    counter[status]+=1
-    if status=="closed":
-        counter.update(net_bp=net,square=net*net,wins=int(net>0),losses=int(net<0),
-                       positive_bp=max(net,0.),negative_bp=min(net,0.))
-
-
-def estimate(values,fee):
-    n=values["closed"]
-    attempts=n+sum(values[k] for k in ("missing_entry","unresolved","censored"))
-    out=dict(values,coverage=n/attempts if attempts else None)
-    if n:
-        mean=values["net_bp"]/n
-        out.update(mean=mean,stress=mean-2*fee)
-        if n>1:
-            variance=max(0.,(values["square"]-n*mean*mean)/(n-1))
-            out["lower"]=mean-2*sqrt(variance/n)
-    return out
-
-
-METHODS=("context","pooled","prior")
-
-
-class Research:
-    def __init__(self,plan,inputs,model=None):
-        panel,arms,cfg,extras,_=inputs
-        self.panel,self.arms,self.cfg,self.extras=panel,arms,cfg,extras
-        self.spec=plan["spec"]
-        self.fee=plan["fee"]+cfg["slippage_bp"]
-        self.groups=groups(panel)
-        self.reps={i:g for g,ids in self.groups.items() for i in ids}
-        self.online=sim.Memory()
-        self.model=model
-        self.cells=defaultdict(Counter)
-        self.status=defaultdict(Counter)
-        self.physical=defaultdict(Counter)
-        self.methods=defaultdict(Counter)
-        self.previous={}
-        self.prior={}
-        self.pending={}
-        self.counts=Counter()
-        self.paired=defaultdict(Counter)
-
-    def decision(self,at,fs,valid):
-        # Only closed training labels reach the online signal. No validation updates.
-        learned=self.online.learned() if self.model is None else self.model["learned"]
-        evidence,tags,eligible,reasons=classify(at,fs,self.panel,self.spec["seed"],self.cfg,learned)
-        ctx={s:sim.context(r,self.extras.get(str(at),{}).get(s),self.prior.get(s))
-             for s,r in evidence.items()}
-        self.prior={s:r["volume"].get("H1") for s,r in evidence.items()}
-        if not valid or not fs:
-            return dict(at=at,reason="embargo" if not valid else "no_input",choices={})
-        available={s:tuple(a for a in self.arms if all(
-            ctx[s].get(f) is not None for f in law.required(a))) for s in fs}
-        choices={}
-        if self.model is not None:
-            choices=self.choose(tags,eligible,available,reasons)
-        reason="training" if self.model is None else (
-            "select" if "context" in choices else "pass" if eligible else "outside")
-        self.counts[reason]+=1
-        self.counts.update(hypotheses=len(tags)*len(self.arms),
-                           outside_offers=len(tags)-len(eligible))
-        for s in fs:
-            for side in (-1,1):
-                for rep,ids in self.groups.items():
-                    entries=[tags[s,side,i] for i in ids]
-                    for arm in self.arms:
-                        if arm not in available[s]:
-                            self.counts["unavailable"]+=len(ids)
-                            self.physical[arm]["missing_evidence"]+=1
-                    if available[s]:
-                        self.pending[at,s,side,rep]=dict(entries=entries,choices=choices,
-                            expected=available[s],done={},partial=Counter())
-        return dict(at=at,l1=evidence,choices=choices,reason=reason,filters=reasons,
-                    eligible=len(eligible),outside=len(tags)-len(eligible))
-
-    def choose(self,tags,eligible,available,reasons):
-        choices={}
-        for key,o in eligible.items():
-            tag=tags[key]
-            for arm in available[o.symbol]:
-                for method in METHODS:
-                    switch=self.cfg["switch_bp"] if self.previous.get(method) not in (
-                        None,(o.i,arm)) else 0.
-                    if method=="prior":
-                        if arm!=(BASE if BASE in self.arms else self.arms[0]):
-                            continue
-                        score=o.score
-                    else:
-                        k=(tag if method=="context" else (o.i,),arm)
-                        item=self.model["scores"].get(k)
-                        if item is None or item.get("closed",0)<self.cfg["minimum"]:
-                            reasons[method+"_insufficient"]+=1
-                            continue
-                        if item["lower"]<=switch:
-                            reasons[method+"_pass"]+=1
-                            continue
-                        score=item["lower"]-switch
-                    # Do not let a directional prior veto contrary evidence.
-                    rank=(score,o.score,-o.i,o.symbol,o.side,arm)
-                    if method not in choices or rank>choices[method]["rank"]:
-                        choices[method]=dict(offer=o.__dict__,arm=arm,rank=rank,switch=switch)
-        for method in METHODS:
-            if method in choices:
-                self.previous[method]=(choices[method]["offer"]["i"],choices[method]["arm"])
-            else:
-                self.methods[method]["pass"]+=1
-        return choices
-
-    def finish(self,key,arm,status,net=None,learn=True):
-        at,s,side,rep=key
-        group=self.pending[key]
-        if arm not in group["expected"] or arm in group["done"]:
-            raise ValueError("duplicate_label")
-        group["done"][arm]=net
-        accumulate(self.physical[arm],status,net)
-        choices=group["choices"]
-        matches={}
-        for name,c in choices.items():
-            o=c["offer"]
-            if (o["symbol"],o["side"],self.reps[o["i"]],c["arm"])==(s,side,rep,arm):
-                matches[name]=o["i"]
-                value=net-c["switch"] if net is not None else None
-                accumulate(self.methods[name],status,value)
-        if self.model is None and arm==BASE and learn and net is not None:
-            self.online.direction[s].append(side*(net+self.fee))
-        for tag in group["entries"]:
-            self.counts[status]+=1
-            if self.model is None and not learn and net is not None:
-                outcome,value="embargo",None
-            else:
-                outcome,value=status,net
-            accumulate(self.cells[tag,arm],outcome,value)
-            if tag[-1]:
-                accumulate(self.cells[(tag[0],),arm],outcome,value)
-            if self.model is not None:
-                label=("outside" if not tag[-1] else "pass" if "context" not in choices
-                       else "selected" if matches.get("context")==tag[0]
-                       else "equivalent" if "context" in matches else "alternative")
-                accumulate(self.status[label],status,net)
-        if len(group["done"])==len(group["expected"]):
-            control=group["done"].get(BASE)
-            if control is not None:
-                for a,v in group["done"].items():
-                    if v is not None and a!=BASE:
-                        self.paired[a].update(n=1,delta_bp=v-control,better=int(v>control))
-            del self.pending[key]
-
-    def settle(self,row):
-        if "censored" in row:
-            for at,s,side,i,arm,*_ in row["censored"]:
-                self.finish((at,s,side,i),arm,"censored")
-            if self.pending:
-                raise ValueError("incomplete_ledger")
-            return
-        for e in row["events"]:
-            status=e.get("status")
-            if status=="entry":
+def enrich(db,root,start,end):
+    with closing(readonly(root/"abstention.sqlite3")) as cases:
+        outcomes={(r["id"],r["horizon"]):r for r in cases.execute("""SELECT p.* FROM paths p
+          JOIN cases c USING(id) WHERE c.at>=? AND c.at<?""",(start,end))}
+    forecasts=defaultdict(list)
+    if (root/"timesfm.sqlite3").exists():
+        with closing(readonly(root/"timesfm.sqlite3")) as cloud:
+            for r in cloud.execute("SELECT symbol,issued,target,base,predicted FROM forecasts WHERE target>=? AND issued<? AND target-origin=3600",(start,end)):
+                forecasts[r["symbol"]].append(r)
+    votes=defaultdict(list)
+    if (root/"panel.sqlite3").exists():
+        with closing(readonly(root/"panel.sqlite3")) as ai:
+            for r in ai.execute("""SELECT observation,vote,started+elapsed known FROM votes
+                    WHERE layer='L1' AND status='valid' AND started BETWEEN ? AND ?""",(start-600,end)):
+                votes[r["observation"]].append(r)
+    by_symbol=defaultdict(list)
+    if votes:
+        with closing(readonly(root/"journal.sqlite3")) as audit:
+            for r in audit.execute("SELECT payload FROM decisions WHERE layer='INPUT' AND at BETWEEN ? AND ?",(start-720,end)):
+                obs=json.loads(r["payload"])["observation"]
+                by_symbol[obs["symbol"]].extend(votes.get(obs["id"],[]))
+    groups=defaultdict(list)
+    until={}
+    for row in db.execute("SELECT * FROM samples WHERE at>=? AND at<? ORDER BY at",(start,end)):
+        stream,symbol,at=row["stream"],row["symbol"],row["at"]
+        x=json.loads(row["features"])
+        for f in forecasts[symbol]:
+            if f["issued"]<at<f["target"]:
+                x["forecast_bp"]=10000*(f["predicted"]/f["base"]-1)
+        prior=[v["vote"] for v in by_symbol[symbol] if 0<at-v["known"]<=600]
+        if len(prior)>=2:
+            x["ai_balance"]=(prior.count("BUY")-prior.count("SELL"))/len(prior)
+        for h in ((900,) if stream=="panel" else (900,3600,14400)):
+            key=(stream,symbol,h)
+            # Embargo entry and exit grace even for missing prices.
+            if at<until.get(key,0) or at+h+240>end:
                 continue
-            at=row["at"] if status=="missing_entry" else e["opened"]//3600*3600
-            key=at,e["symbol"],e["side"],e["id"]
-            arm=e["arm"]
-            if status:
-                self.finish(key,arm,status)
+            until[key]=at+h+240
+            if stream=="empty":
+                r=outcomes.get((row["ident"],h))
+                valid=r and r["status"]=="filled" and at<r["entry"]<r["exit"]<=end
+                y=(r["buy"],r["sell"],r["buy"]-r["buy_stress"]) if valid else None
             else:
-                part=self.pending[key]["partial"]
-                part[arm]+=e["bp"]
-                if e["closed"]:
-                    self.finish(key,arm,"closed",part[arm],row["valid"])
-
-    def report(self):
-        if self.pending or self.counts["hypotheses"]!=sum(self.counts[k] for k in
-                ("unavailable","closed","missing_entry","unresolved","censored")):
-            raise ValueError("hypothesis_balance")
-        def stats(table):
-            return {k:estimate(v,self.fee) for k,v in table.items()}
-        return dict(counts=self.counts,by_exit=stats(self.physical),selection=stats(self.status),
-                    methods=stats(self.methods),vs_bracket=dict(self.paired))
-
-    def export(self):
-        return dict(learned=self.online.learned(),
-                    cells=[[tag,a,estimate(v,self.fee)] for (tag,a),v in self.cells.items()])
+                def next_quote(t):
+                    return db.execute("""SELECT * FROM universe_quotes WHERE symbol=? AND at>?
+                        AND at<=? AND origin>? ORDER BY at LIMIT 1""",(symbol,t,t+120,t)).fetchone()
+                a=next_quote(at)
+                b=next_quote(a["at"]+h) if a else None
+                y=None
+                if b:
+                    scale=20000/(a["bid"]+a["ask"])
+                    y=((b["bid"]-a["ask"])*scale,(a["bid"]-b["ask"])*scale,
+                       (a["ask"]-a["bid"]+b["ask"]-b["bid"])*scale/2)
+            groups[key].append((at,x,y))
+    return groups
 
 
-def restore(data):
-    return dict(learned=data["learned"],
-                scores={(tuple(k),a):v for k,a,v in data["cells"] if k[-1] is True or len(k)==1})
-
-def analyze(folder,phase,plan,inputs,stream,model=None):
-    research=Research(plan,inputs,model)
-    for row in records(folder/phase/"ledger.gz"):
-        if "at" in row:
-            # Choices are finalized before this hour's outcomes can enter any statistics.
-            decision=research.decision(row["at"],row["fs"],row["valid"])
-            if row["fs"]:
-                record(stream,dict(decision,phase=phase))
-        research.settle(row)
-    return research
+def expand(x):
+    """Bounded symbolic search. No evaluation of generated code."""
+    z=dict(x)
+    for a,b in combinations(("move_M15","peer_M15","move_H1","peer_H1","return_M5","ticks_M5","spread"),2):
+        if a in x and b in x:
+            z[a+"-"+b]=x[a]-x[b]
+            z[a+"*"+b]=x[a]*x[b]
+            z[a+"/abs("+b+")"]=x[a]/(1+abs(x[b]))
+    return z
 
 
-def write(directory,name,data):
-    (directory/name).write_bytes(d.encode(data))
-    return d.digest_file(directory/name)
+def matches(rule,x):
+    return all(name in x and (x[name]-threshold)*direction>0
+               for name,threshold,direction in rule["tests"])
 
 
-def verify(path,expected):
-    if d.digest_file(path)!=expected:
-        raise ValueError("changed_artifact")
+def measures(rows,rule):
+    side=rule["side"]
+    days=defaultdict(list)
+    results=[]
+    hits=0
+    for at,x,y in rows:
+        if not matches(rule,x):
+            continue
+        hits+=1
+        if y is None:
+            continue
+        net=y[side]
+        cost=max(0.,y[2])
+        control=(y[0]+y[1])/2
+        results.append((net,net-cost,net-2*cost,net-control))
+        days[int(at//DAY)].append(net-2*cost)
+    n=len(results)
+    stats=dict(hits=hits,n=n,missing=hits-n,days=len(days))
+    if n:
+        stats.update(zip(("net","stress2","stress3","delta"),map(mean,zip(*results))))
+        wins=sum(mean(day)>0 for day in days.values())
+        count=len(days)
+        stats["p"]=sum(math.comb(count,i) for i in range(wins,count+1))/2**count
+    return stats
 
 
-def mine(folder,plan,inputs,manifest):
-    with TemporaryDirectory(dir=folder) as tmp:
-        dest=Path(tmp)/"fit"
-        dest.mkdir()
-        # Training cells contain exactly the decisions made with information available then.
-        with gzip.open(dest/"training.gz","wb",compresslevel=2) as out:
-            train=analyze(folder,"training",plan,inputs,out)
-        info=dict(plan=folder.name,source=manifest["training"]["sha"],
-                  trace=d.digest_file(dest/"training.gz"),summary=train.report(),
-                  model=write(dest,"model.json",train.export()))
-        write(dest,"fit.json",info)
-        dest.rename(folder/"fit")
+def proposals(rows):
+    """Contrast the positive and negative tails, then fit bounded threshold rules."""
+    names=sorted({k for _,x,_ in rows for k in x})
+    for name in names:
+        valid=[(x[name],y) for _,x,y in rows if name in x and y is not None]
+        if len(valid)<6:
+            continue
+        values=sorted(v for v,y in valid)
+        if values[0]==values[-1]:
+            continue
+        center=median(values)
+        mad=median(abs(v-center) for v in values)
+        family="leader" if name.startswith("lead_") else "formula" if any(c in name for c in "*-/") else "threshold"
+        for sign in (-1,1):
+            for side in (0,1):
+                yield family,side,[[name,center,sign]]
+                if mad>0 and family!="formula":
+                    yield "anomaly",side,[[name,center+sign*2*mad,sign]]
+        for side in (0,1):
+            winners=[v for v,y in valid if y[side]>0]
+            losers=[v for v,y in valid if y[side]<=0]
+            if min(len(winners),len(losers))>=2:
+                a,b=median(winners),median(losers)
+                if a!=b:
+                    yield "reverse",side,[[name,(a+b)/2,1 if a>b else -1]]
 
 
-def select(folder,plan,inputs,manifest,fit):
-    model=restore(book.read(folder/"fit/model.json"))
-    with TemporaryDirectory(dir=folder) as tmp:
-        dest=Path(tmp)/"result"
-        dest.mkdir()
-        phases={}
-        cells={}
-        with gzip.GzipFile(filename=str(dest/"decisions.jsonl.gz"),mode="wb",
-                           compresslevel=2,mtime=0) as out:
-            for phase in ("tuning","validation"):
-                if phase in manifest:
-                    study=analyze(folder,phase,plan,inputs,out,model)
-                    phases[phase]=study.report()
-                    cells[phase]=write(dest,phase+".json",study.export()["cells"])
-        write(dest,"summary.json",dict(plan=folder.name,version=VERSION,
-              hypothesis=plan["spec"]["hypothesis"],execution=False,dispatch=False,
-              independent=False,total_net=None,scan=manifest,phases=phases,cells=cells,
-              fit=d.digest_file(folder/"fit/fit.json"),
-              trace=d.digest_file(dest/"decisions.jsonl.gz")))
-        dest.rename(folder/"result")
+def screen(key,raw):
+    rows=[(at,expand(x),y) for at,x,y in raw]
+    records=[]
+    def add(family,side,tests):
+        rule=dict(group=list(key),family=family,side=side,tests=tests)
+        stats=measures(rows,rule)
+        records.append((rule,stats))
+    for proposal in proposals(rows):
+        add(*proposal)
+    for side in (0,1):
+        choices=sorted(((r,s) for r,s in records if r["side"]==side and s["n"]>=3
+                        and r["family"] not in ("formula","combination")),
+                       key=lambda v:v[1]["stress3"],reverse=True)
+        distinct={}
+        for rule,stats in choices:
+            test=rule["tests"][0]
+            distinct.setdefault(test[0],test)
+        for a,b in combinations(list(distinct.values())[:6],2):
+            add("combination",side,[a,b])
+    return records
 
 
-def portfolio(folder,plan,inputs,months):
-    """Replay frozen choices only. A rejection here never removes a discovery path."""
-    panel,arms,cfg,extras,_=inputs
-    study=sim.Study(panel,arms,plan["spec"]["seed"],cfg,plan["fee"])
-    study.boundary("validation")
-    decisions=(r for r in records(folder/"result/decisions.jsonl.gz") if r["phase"]=="validation")
-    with TemporaryDirectory(dir=folder) as tmp:
-        dest=Path(tmp)/"account"
-        dest.mkdir()
-        with gzip.open(dest/"orders.gz","wb",compresslevel=2) as out:
-            for at,fs,rows,_ in clock(plan["spec"],months,"validation",cfg,study):
-                row=next(decisions,None) if fs else None
-                if fs and (not row or row["at"]!=at):
-                    raise ValueError("different_selection_clock")
-                data=sim.observe(at,fs,{})
-                ctx={s:sim.context(r,extras.get(str(at),{}).get(s),study.prior.get(s))
-                     for s,r in data.items()}
-                study.prior={s:r["volume"].get("H1") for s,r in data.items()}
-                b=study.account
-                day=mt.broker_time(at)//86400
-                if b.day!=day:
-                    b.day,b.opening=day,b.equity
-                choice=row["choices"].get("context") if row else None
-                reason="pass" if row else "silent"
-                orders=[]
-                if study.blocked:
-                    reason="unresolved_account"
-                elif study.active:
-                    reason="occupied"
-                elif choice:
-                    offer=sim.Offer(**choice["offer"])
-                    arm=choice["arm"]
-                    fee=study.fee+(cfg["switch_bp"] if study.previous not in
-                                   (None,(offer.i,arm)) else 0.)
-                    r=data[offer.symbol]
-                    lots=sim.admission(b,offer,panel[offer.i],r,fee,arm) if r["fx"] else None
-                    if lots:
-                        orders.append((offer,arm,True,fee,lots))
-                        reason="submit"
-                    else:
-                        reason="allocation" if r["fx"] else "conversion"
-                study.counts[reason]+=1
-                events=study.process(at,fs,rows,ctx,orders,learn=False)
-                record(out,dict(at=at,reason=reason,choice=choice,events=events,equity=b.equity))
-        write(dest,"account.json",dict(plan=folder.name,execution=False,dispatch=False,
-              result=d.digest_file(folder/"result/summary.json"),
-              trace=d.digest_file(dest/"orders.gz"),validation=study.summary()))
-        dest.rename(folder/"account")
+def train(db,groups,cutoff,now):
+    run=db.execute("INSERT INTO runs(frozen,cutoff,trials) VALUES(?,?,0)",(now,cutoff)).lastrowid
+    trials=0
+    best={}
+    for key,rows in groups.items():
+        for rule,stats in screen(key,rows):
+            code=digest(rule)
+            db.execute("INSERT INTO hypotheses VALUES(?,?,?,?,0,NULL,NULL,'screened')",
+                       (run,code,canonical(rule),canonical(stats)))
+            trials+=1
+            if stats["n"]<3 or stats["n"]<.8*stats["hits"] or min(stats["stress3"],stats["delta"])<=0:
+                continue
+            bucket=(key[0],rule["family"],key[2])
+            rank=stats["stress3"]*math.sqrt(stats["n"])
+            if bucket not in best or rank>best[bucket][0]:
+                best[bucket]=(rank,code,rule,stats)
+    if not trials:
+        db.execute("DELETE FROM runs WHERE id=?",(run,))
+        return None
+    picks=[]
+    for _,code,rule,stats in sorted(best.values(),reverse=True):
+        db.execute("UPDATE hypotheses SET shortlisted=1,status='holdout' WHERE run=? AND code=?",(run,code))
+        picks.append(dict(code=code,rule=rule,stats=stats))
+    # A freeze takes effect after the search finishes, never at the start of its input data.
+    frozen=max(now,time.time())
+    db.execute("UPDATE runs SET trials=?,summary=?,frozen=? WHERE id=?",(trials,canonical(picks),frozen,run))
+    return run
 
 
-def verify_fit(folder,manifest):
-    fit=book.read(folder/"fit/fit.json")
-    if fit["plan"]!=folder.name or fit["source"]!=manifest["training"]["sha"]:
-        raise ValueError("fit_source")
-    verify(folder/"fit/model.json",fit["model"])
-    verify(folder/"fit/training.gz",fit["trace"])
-    return fit
+def passes(stats,tests,run):
+    # One-sided daily sign test, Bonferroni across the full search and summable across runs.
+    return (stats["n"]>=20 and stats["days"]>=10 and stats["n"]>=.9*stats["hits"]
+            and min(stats["stress3"],stats["delta"])>0
+            and stats["p"]<=.05/(tests*run*(run+1)))
 
 
-def review(result,summary,settings,*,check_shards=True):
-    folder=result.parent
-    if (settings["version"]!=VERSION or summary["plan"]!=folder.name
-            or summary["independent"] is not False):
-        raise ValueError("discovery_archive")
-    if check_shards:
-        for phase,info in summary["scan"].items():
-            if phase not in ("training","tuning","validation") or shard(
-                    folder,phase,info["months"])!=info:
-                raise ValueError("changed_scan")
-    verify(folder/"fit/fit.json",summary["fit"])
-    verify_fit(folder,summary["scan"])
-    for phase,key in summary["cells"].items():
-        if phase not in ("tuning","validation"):
-            raise ValueError("phase")
-        verify(result/(phase+".json"),key)
-    challenges=["used_period","missing_swap","overlapping_paths","multiple_comparisons"]
-    account=None
-    if (folder/"account").exists():
-        account=book.read(folder/"account/account.json")
-        if (account["plan"]!=folder.name or account["execution"] or account["dispatch"]
-                or account["result"]!=d.digest_file(result/"summary.json")):
-            raise ValueError("account_source")
-        verify(folder/"account/orders.gz",account["trace"])
-        if not account["validation"]["eligible_for_comparison"]:
-            challenges.append("incomplete_or_no_trades")
-    # Surface hypotheses, including excluded scopes. Validation outcomes never
-    # determine the shortlist or the deployed settings.
-    raw=book.read(folder/"fit/model.json")["cells"]
-    val={(tuple(k),a):v for k,a,v in book.read(result/"validation.json")}
-    examples={}
-    for inside in (False,True):
-        items=[(v["lower"],k,a,v) for k,a,v in raw if len(k)>1 and k[-1]==inside
-               and "lower" in v]
-        items.sort(key=lambda z:-z[0])
-        examples["eligible" if inside else "outside"]=[
-            dict(cell=k,exit=a,training=v,validation=val.get((tuple(k),a)))
-            for _,k,a,v in items[:20]]
-    return dict(summary=summary,discovery=examples,account=account,execution=False,
-                sha256=d.digest_file(result/"summary.json"),challenges=challenges,
-                candidates=settings["candidates"],meta_review=None)
+def validate(db,root,now):
+    for run in db.execute("SELECT * FROM runs ORDER BY id").fetchall():
+        for stage in ("holdout","forward"):
+            start=run["frozen"]+DAY+(PERIOD if stage=="forward" else 0)
+            end=start+PERIOD
+            if now<end+300:
+                continue
+            pending=db.execute("SELECT * FROM hypotheses WHERE run=? AND status=?",
+                               (run["id"],stage)).fetchall()
+            if not pending:
+                continue
+            groups=enrich(db,root,start,end)
+            for item in pending:
+                rule=json.loads(item["rule"])
+                rows=groups.get(tuple(rule["group"]),[])
+                stats=measures([(t,expand(x),y) for t,x,y in rows],rule)
+                status="rejected_"+stage
+                if passes(stats,run["trials"]+8,run["id"]):
+                    status="forward" if stage=="holdout" else "research_candidate"
+                db.execute(f"UPDATE hypotheses SET {stage}=?,status=? WHERE run=? AND code=?",
+                           (canonical(stats),status,run["id"],item["code"]))
 
 
-def run(folder,home,plan,stage,workers):
-    if stage not in ("scan","mine","select","account","all") or type(workers)!=int or not 1<=workers<=3:
-        raise ValueError("discovery_options")
-    spec=plan["spec"]
-    if d.encode(plan)!=d.encode(locked(spec,home)):
-        raise ValueError("different_engine")
-    inputs=previous.inputs(spec,home)
-    phases=splits(spec,inputs[2])
-    if stage in ("scan","all"):
-        jobs=[(folder,home,plan,p,months) for p,months in phases.items() if not (folder/p).exists()]
-        if workers>1 and jobs:
-            with ProcessPoolExecutor(max_workers=min(workers,len(jobs))) as pool:
-                work=[pool.submit(scan,*args) for args in jobs]
-                for job in work:
-                    job.result()
-        else:
-            for args in jobs:
-                scan(*args)
-    manifest={p:shard(folder,p,m) for p,m in phases.items()}
-    if stage=="scan":
-        return folder
-    if stage in ("mine","all") and not (folder/"fit").exists():
-        mine(folder,plan,inputs,manifest)
-    fit=verify_fit(folder,manifest)
-    if stage=="mine":
-        return folder/"fit"
-    result=folder/"result"
-    if stage in ("select","all") and not result.exists():
-        select(folder,plan,inputs,manifest,fit)
-    summary=book.read(result/"summary.json")
-    if (summary["scan"]!=manifest or summary["plan"]!=folder.name or
-            summary["hypothesis"]!=spec["hypothesis"] or summary["execution"] or summary["dispatch"]):
-        raise ValueError("selection_source")
-    verify(result/"decisions.jsonl.gz",summary["trace"])
-    review(result,summary,plan,check_shards=False)
-    if stage in ("account","all") and not (folder/"account").exists():
-        portfolio(folder,plan,inputs,phases["validation"])
-    return result
+ROLES={"gemini":"propose","groq":"challenge","cloudflare":"propose","openrouter":"challenge"}
+
+
+def prompt(pick,role):
+    rule=pick["rule"]
+    stats=pick["stats"]
+    names={}
+    tests=[]
+    for field,threshold,sign in rule["tests"]:
+        if field.startswith(("lead_","decouple_")):
+            field=names.setdefault(field,field.split("_")[0]+"_peer"+str(len(names)))
+        tests.append([field,">" if sign>0 else "<",round(threshold,4)])
+    if role=="propose":
+        task="Propose a new testable FX rule by choosing one modification."
+        labels=["ADD_LOW_SPREAD","ADD_MOMENTUM","ADD_REVERSAL","FLIP_SIDE","PASS"]
+    else:
+        task="Choose the strongest potential falsification of this exploratory FX rule."
+        labels=["COST","SMALL_SAMPLE","SINGLE_DAY","SELECTION_BIAS","PASS"]
+    message=canonical(dict(task=task+" Reply with one exact label only.",labels=labels,
+        direction=["BUY","SELL"][rule["side"]],seconds=rule["group"][2],conditions=tests,
+        aggregate={k:round(stats[k],4) for k in ("n","days","missing","net","stress2","stress3","delta")}))
+    return message,labels
+
+
+def review(runtime,db,run,groups):
+    picks=json.loads(run["summary"])
+    if not picks or time.time()-run["frozen"]>DAY-120:
+        return
+    pick=picks[0]
+    futures=[]
+    for name,role in ROLES.items():
+        if db.execute("SELECT 1 FROM reviews WHERE run=? AND provider=?",(run["id"],name)).fetchone():
+            continue
+        try:
+            model=panel.route(runtime.root,name,discovery=True)
+        except (OSError,KeyError,TypeError,ValueError):
+            continue
+        message,labels=prompt(pick,role)
+        obs=SimpleNamespace(origin=time.time(),id="discovery-"+str(run["id"])+"-"+pick["code"])
+        job=panel.POOL.submit(panel.vote,runtime.root,runtime.journal,name,model,"discovery",
+                              obs,message,labels,labels,"research")
+        futures.append((job,name,role,obs,message))
+    for job,name,role,obs,message in futures:
+        job.result()
+        with closing(readonly(runtime.root/"panel.sqlite3")) as audit:
+            vote=audit.execute("""SELECT status,vote,model FROM votes WHERE provider=?
+                AND layer='discovery' AND observation=?""",(name,obs.id)).fetchone()
+        if not vote:
+            continue
+        answer=vote["vote"]
+        detail=dict(model=vote["model"],answer=answer,status=vote["status"],parent=pick["code"],message=message)
+        rule=json.loads(canonical(pick["rule"]))
+        if answer and answer!="PASS" and time.time()<run["frozen"]+DAY:
+            if groups is None:
+                groups=enrich(db,runtime.root,run["cutoff"]-PERIOD,run["cutoff"])
+            rows=[(t,expand(x),y) for t,x,y in groups.get(tuple(rule["group"]),[])]
+            if role=="propose":
+                rule["family"]="ai"
+                if answer=="FLIP_SIDE":
+                    rule["side"]=1-rule["side"]
+                elif answer=="ADD_LOW_SPREAD":
+                    rule["tests"].append(["spread",median(x["spread"] for t,x,y in rows),-1])
+                else:
+                    field="move_M15" if rule["group"][0]=="panel" else "return_M5"
+                    sign=1 if rule["side"]==0 else -1
+                    rule["tests"].append([field,0,sign if answer=="ADD_MOMENTUM" else -sign])
+                stats=measures(rows,rule)
+                code=digest(rule)
+                detail["hypothesis"]=code
+                admit=stats["n"]>=3 and stats["stress3"]>0 and stats["delta"]>0
+                db.execute("INSERT OR IGNORE INTO hypotheses VALUES(?,?,?,?,?,NULL,NULL,?)",
+                           (run["id"],code,canonical(rule),canonical(stats),int(admit),"holdout" if admit else "screened"))
+                # AI suggestions may arrive after the initial freeze. Purge their entire first day.
+            else:
+                stats=pick["stats"]
+                detail["counterevidence"]={
+                    "COST":stats["stress3"]<=0,
+                    "SMALL_SAMPLE":stats["n"]<20,
+                    "SINGLE_DAY":stats["days"]<2,
+                    "SELECTION_BIAS":not passes(stats,run["trials"],run["id"])}[answer]
+        db.execute("INSERT INTO reviews VALUES(?,?,?,?)",(run["id"],name,role,canonical(detail)))
+
+
+def refresh(runtime):
+    root=runtime.root
+    if not all((root/f).is_file() for f in ("currency.sqlite3","abstention.sqlite3")):
+        return {"state":"waiting"}
+    now=time.time()
+    with closing(sqlite3.connect(root/"discovery.sqlite3",timeout=3)) as db:
+        db.row_factory=sqlite3.Row
+        db.executescript(SCHEMA)
+        with db:
+            load_samples(db,root,now)
+        counts=dict(db.execute("SELECT stream,count(*) FROM samples GROUP BY stream"))
+        latest=db.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+        groups=None
+        if not latest or now-latest["frozen"]>=(DAY if latest["id"]==1 else 7*DAY):
+            groups=enrich(db,root,now-PERIOD,now)
+            with db:
+                train(db,groups,now,time.time())
+            latest=db.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+        if not latest:
+            return dict(state="collecting",counts=counts)
+        with db:
+            validate(db,root,now)
+        with db:
+            review(runtime,db,latest,groups)
+        reviews=[]
+        for row in db.execute("SELECT * FROM reviews WHERE run=?",(latest["id"],)):
+            info=json.loads(row["prompt"])
+            reviews.append(dict(provider=row["provider"],role=row["role"],status=info["status"],
+                                answer=info["answer"],counterevidence=info.get("counterevidence")))
+        status=dict(db.execute("SELECT status,count(*) FROM hypotheses GROUP BY status"))
+        choices=[dict(rule=json.loads(r["rule"]),stats=json.loads(r["training"]),status=r["status"])
+                 for r in db.execute("""SELECT * FROM hypotheses WHERE run=? AND shortlisted=1
+                    ORDER BY json_extract(training,'$.stress3') DESC""",(latest["id"],))]
+        return dict(state="research",counts=counts,run=latest["id"],frozen=latest["frozen"],
+                    trials=latest["trials"],status=status,choices=choices,reviews=reviews,execution=False)
+
+
+def schedule(runtime):
+    now=time.time()
+    job=getattr(runtime,"discovery_job",None)
+    if job and job.done():
+        try:
+            runtime.discovery_report=dict(job.result(),at=now)
+        except Exception as exc:
+            runtime.discovery_report=dict(state="error",error=type(exc).__name__)
+        runtime.discovery_job=None
+    if not getattr(runtime,"discovery_job",None) and now>=getattr(runtime,"next_discovery",0):
+        runtime.next_discovery=now+300
+        runtime.discovery_job=WORKER.submit(refresh,runtime)
+    return getattr(runtime,"discovery_report",{"state":"collecting"})

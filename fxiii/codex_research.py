@@ -92,7 +92,7 @@ def dynamic_review(folder):
     if settings["spec"]["hypothesis"]!=summary["hypothesis"]:
         raise ValueError("different_hypothesis")
     if summary.get("version")=="dynamic-4":
-        from . import discovery
+        from . import opportunity_replay as discovery
         return discovery.review(folder,summary,settings)
     if summary.get("version")=="dynamic-3":
         from . import continuous_replay

@@ -125,7 +125,7 @@ def management(spec,panel,home):
 
 def seal(spec,home):
     """Discovery is the default for new research."""
-    from . import discovery, exit_book
+    from . import opportunity_replay as discovery, exit_book
     return discovery.seal({"exits":list(exit_book.EXITS),**spec},home)
 
 
@@ -169,7 +169,7 @@ def run(key,home,*,stage="all",workers=1):
         raise ValueError("changed_plan")
     plan=json.loads(raw)
     if plan["version"]=="dynamic-4":
-        from . import discovery
+        from . import opportunity_replay as discovery
         return discovery.run(folder,home,plan,stage,workers)
     if stage!="all" or workers!=1:
         raise ValueError("discovery_only")
