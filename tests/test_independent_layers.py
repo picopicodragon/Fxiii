@@ -88,7 +88,8 @@ class IndependentLayers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             ledger,j,obs,_ = choices.SelectionTests().setup(d)
             bars = [dict(t=i,c=100+i,v=5) for i in range(21)]
-            q = l3.market(obs,{"H4":dict(origin=obs.received,bars=bars)}, {},None,None,None,[])
+            q = l3.market(obs,{tf:dict(origin=obs.received,bars=bars) for tf in ("H4","M15")},
+                          {},None,None,None,[])
             inputs = l2.join(obs,None,q)
             class Model:
                 def select_contextual(self,payload,settings):

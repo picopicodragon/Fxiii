@@ -187,7 +187,7 @@ def evaluate(m,symbol,now,*,offline=False):
             freshness*=2**(-(age-delay)/x["half_life_min"])
         confidence=x["calibrated"] if x["calibrated"] is not None else x["confidence"]
         estimates=[(signal(x),1.)]
-        for k,w in (("h4",.6),("h1",.15),("d1",.25),("w1",.1),("m15",.05),
+        for k,w in (("h4",.6),("h1",.15),("d1",.25),("w1",.1),
                     ("policy",.2),("growth",.1),("expectations",.1),("stance_change",.1)):
             if x[k] is not None:
                 estimates.append((x[k],w))

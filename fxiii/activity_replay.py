@@ -1,5 +1,6 @@
 """Executable-side paper replay. Rollovers, financing and depth remain unobserved."""
 from copy import copy
+from . import timeframes
 
 from . import activity_policy as policy, episode_replay as prev, episode_policy as old
 from . import event_paths, mt4_bars as mt, macro_replay, fundamentals as fund
@@ -124,7 +125,7 @@ def decode(record,cfg,tape,signals,model,timeline=None):
     steps = []
     for at,terminal,routes,paths in record:
         server = mt.broker_time(at)
-        ctx = {}
+        ctx, timings = {}, {}
         for s,*_ in routes:
             c = signals.get((s,server//3600*3600))
             if c is None:
@@ -132,11 +133,12 @@ def decode(record,cfg,tape,signals,model,timeline=None):
             rows = tape[s]
             j = int(rows["t"].searchsorted(at-60))
             if j<len(rows) and rows[j]["t"]==at-60:
+                timings[s] = timeframes.closed_timing(rows,j+1,at)
                 q = rows[j]
                 bid,ask = float(q["bc"]),float(q["ac"])
                 ctx[s] = c._replace(spread=10000*(ask-bid)/bid)
         menu = [old.outlook(old.Route(*r[:-1],old.View(*r[-1])),cfg["fee"]) for r in routes]
-        menus = {mask:policy.candidates(menu,ctx,model,mask) for mask in policy.inputs.MASKS}
+        menus = {mask:policy.candidates(menu,ctx,model,mask,timings) for mask in policy.inputs.MASKS}
         menus["legacy"] = menu
         menus["macro"] = timeline.at(at) if timeline is not None else None
         actual = {s:align(bars,tape[s]) for s,bars in paths.items()}
@@ -144,13 +146,14 @@ def decode(record,cfg,tape,signals,model,timeline=None):
     return steps
 
 
-def reason(a,menu):
+def reason(a,menu,rule):
     # Choices and runner-up diagnostics are recorded before any future bar is inspected.
     rows = []
     for x in menu:
-        value,e,_ = policy.rank(x,policy.Rule("full"))
+        value,e,_ = policy.rank(x,rule)
         rows.append((e.route.symbol,e.route.side,value,x.state,x.forecasts,x.phase,x.source,
-                     x.direction,x.support,x.failure,x.pressure,x.cost))
+                     x.direction,x.support,x.failure,x.pressure,x.cost,
+                     policy.center(x,rule),x.timing,policy.timing(x,e.route.side,rule)))
     return (a.kind,a.reason,a.mode,a.score,a.style,
             a.evidence.route.symbol if a.evidence else None,rows)
 
@@ -190,7 +193,10 @@ def play(steps,rule,cfg,legacy,detail=False,branch=None,trace=None):
                 b.counts["pair_observations"] += len(menu)
                 b.counts["paired_macro"] += sum(x.macro is not None for x in menu)
             macro_id = record["id"] if record and any(x.macro is not None for x in menu) else None
-            new = (macro_id,tuple((x.ev.route.symbol,x.state,x.phase,x.failure and rule.name!="no_order",x.direction>0) for x in menu))
+            new = (macro_id,tuple((x.ev.route.symbol,x.state,x.phase,x.failure and rule.name!="no_order",x.direction>0,
+                    policy.center(x,rule),x.timing[:3] if rule.timing else None,
+                    x.ev.route.view.h4,x.ev.route.view.hour,x.ev.route.view.day,x.ev.route.view.week)
+                    for x in menu))
             event = not signature or new!=signature or b.waiting or b.stopped
             check = (event and rule.name!="clock") or at%3600==0
             signature = new
@@ -200,8 +206,13 @@ def play(steps,rule,cfg,legacy,detail=False,branch=None,trace=None):
             b.counts[a.kind+"_decisions"] += 1
             if a.kind in ("pass","wait"):
                 b.counts["skip_"+a.reason] += 1
-            if detail:
-                b.actions.append((at,*reason(a,menu)))
+            if not legacy_mode and a.evidence:
+                route = a.evidence.route
+                item = next(x for x in menu if x.ev.route.symbol==route.symbol)
+                b.counts["center_"+policy.center(item,rule)] += 1
+                b.counts["timing_"+policy.timing(item,route.side,rule)] += 1
+            if detail and not legacy_mode:
+                b.actions.append((at,*reason(a,menu,rule)))
                 if not legacy_mode and macro_id:
                     sources.append((at,macro_id,[(x.ev.route.symbol,x.macro) for x in menu]))
                 p = b.position

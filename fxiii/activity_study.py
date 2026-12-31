@@ -16,7 +16,7 @@ from . import mt4_bars as mt
 
 from . import macro_replay
 
-VERSION = "activity-3"
+VERSION = "activity-4"
 
 
 def plan(home,base,digest,note,rounds,macro_archive=None):
@@ -151,7 +151,7 @@ def summarize(folder,cfg):
         if not rows or len({m["start"] for m,b in rows})!=len(rows) or any(set(b)!=set(names) for m,b in rows):
             raise ValueError("balance")
         phases[phase] = dict(episodes=len(rows),books=old.summarize(rows,names),changes=extra(rows))
-        if cfg.get("version") in (VERSION,"activity-2"):
+        if cfg.get("version") in (VERSION,"activity-2","activity-3"):
             counts = phases[phase]["books"]["full"]["counts"]
             n,total = counts.get("paired_macro",0),counts.get("pair_observations",0)
             phases[phase]["coverage"] = dict(observations=total,with_macro=n,
@@ -212,7 +212,7 @@ def review(home,key):
     result = book.read(dest/"summary.json")
     files = {f"{p}/{k}.books.gz" for p in prior.PHASES for k in range(parent.SHARDS)}
     macro_replay.load(home,cfg.get("macro_snapshot"))
-    if (cfg["version"] not in (VERSION,"activity-1","activity-2") or result["plan"]!=key or set(result["files"])!=files
+    if (cfg["version"] not in (VERSION,"activity-1","activity-2","activity-3") or result["plan"]!=key or set(result["files"])!=files
             or any(item[k] is not False for item in (cfg,result) for k in lab.SAFE)):
         raise ValueError("manifest")
     for name,code in result["files"].items():

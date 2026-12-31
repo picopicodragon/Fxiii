@@ -6,7 +6,7 @@ import statistics
 
 from .contracts import finite, require
 from .market_feed import evidence_id
-from . import technical
+from . import technical, timeframes
 
 
 def predictions(root, symbol, at):
@@ -64,7 +64,10 @@ def market(obs, frames, peers, strength, ticks, carry, forecasts):
             coupling = corr(delta,returns)
             lead = corr(delta[:-1],returns[1:])
             lag = corr(delta[1:],returns[:-1])
-        states[tf] = dict(closed=frame["origin"],return_bp=round(sum(returns),4),
+        last_ticks = (timeframes.sign(volumes[-1]-volumes[-2])
+                      if all(finite(v) and v>0 for v in volumes[-2:]) else None)
+        states[tf] = dict(closed=frame["origin"],last_move=timeframes.sign(returns[-1]),
+                          last_ticks=last_ticks,return_bp=round(sum(returns),4),
                           volatility_bp=round(statistics.pstdev(returns),4),
                           acceleration_bp=round(sum(returns[-5:])-sum(returns[-10:-5]),4),
                           tick_change=change,price_tick_corr=coupling,ticks_lead=lead,
@@ -80,7 +83,7 @@ def market(obs, frames, peers, strength, ticks, carry, forecasts):
                     correlations[s] = value
     for row in forecasts:
         require(row["origin"]<=row["issued"]<=obs.received<row["target"],"future_forecast")
-    facts = dict(symbol=obs.symbol,at=obs.received,frames=states,
+    facts = dict(symbol=obs.symbol,at=obs.received,frames=states,timeframes=timeframes.evidence(states),
                  unavailable=[k for k in ("W1","D1","H4","H1","M15","M5","M1") if k not in states],
                  strength=strength,ticks=ticks,carry=carry,h1_correlations=correlations,timesfm=forecasts)
     return dict(id=evidence_id("L3",facts),facts=facts)
