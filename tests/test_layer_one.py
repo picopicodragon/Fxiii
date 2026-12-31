@@ -44,6 +44,24 @@ class LayerOneTests(unittest.TestCase):
             status = archive.snapshot(NOW+301)["status"]["Fed"]
             self.assertEqual((status["success"],status["errors"]),(NOW,1))
 
+    def test_banxico_rdf_and_source_isolation(self):
+        rdf = """<?xml version="1.0" encoding="ISO-8859-1"?>
+        <rdf:RDF xmlns:rdf="urn:rdf" xmlns:dc="urn:dc"><item>
+        <title>México</title><dc:date>2026-12-24T05:00:00-06:00</dc:date></item></rdf:RDF>"""
+        row, = feeds.articles("Banxico",feeds.decode(rdf.encode("latin-1")),NOW)
+        self.assertEqual(row["title"],"México")
+        self.assertEqual(row["published"],NOW-3600)
+        with tempfile.TemporaryDirectory() as d:
+            archive = feeds.Archive(Path(d))
+            def denied(_):
+                raise feeds.FeedHTTPError(403)
+            archive.poll("BLS",lambda:NOW,denied)
+            archive.poll("BLS",lambda:NOW+1800,lambda _:RSS)
+            archive.poll("Fed",lambda:NOW,lambda _:RSS)
+            self.assertEqual(archive.health()["BLS"]["state"],"http_403")
+            self.assertEqual(archive.health()["Fed"]["accepted"],1)
+            self.assertEqual(len(archive.snapshot(NOW)["news"]),1)
+
     def test_calendar_release_and_future(self):
         text = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;TZID=America/New_York:20261224T083000\nSUMMARY:CPI\nEND:VEVENT\nEND:VCALENDAR"
         self.assertEqual(list(feeds.calendar(text,NOW))[0]["scheduled"],NOW+5400)

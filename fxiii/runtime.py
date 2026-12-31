@@ -315,7 +315,7 @@ class Runtime:
         except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, IndexError) as exc:
             study = {"error":type(exc).__name__}
         return {"status":"FXIII_READ_ONLY_RESEARCH_CYCLE_COMPLETE","feed":{k:v for k,v in feed.items() if k!="observations"},
-                "fundamental":{"status":self.macro_health,"valid_until":current["valid_until"] if current else None,
+                "fundamental":{"sources":self.macro.health(),"status":self.macro_health,"valid_until":current["valid_until"] if current else None,
                                "fetch_enabled":public_macro.approved(self.root,"fetch_public_feeds"),
                                "analysis_enabled":public_macro.approved(self.root,"openai_analysis")},
                 "abstention":study,"tick_volume":stats,

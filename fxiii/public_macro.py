@@ -55,6 +55,19 @@ def approved(root, key):
         return False
 
 
+class FeedHTTPError(Exception):
+    def __init__(self, status):
+        self.status = status
+
+
+def decode(body):
+    require(0<len(body)<=MAX_BYTES, "feed_size")
+    # Banxico publishes RDF/XML in Latin-1. Do not trust arbitrary codec names.
+    if re.match(br"""(?i)^<\?xml\s+[^>]*encoding\s*=\s*['"]iso-8859-1['"]""",body[:200]):
+        return body.decode("iso-8859-1")
+    return body.decode("utf-8-sig")
+
+
 def fetch(name):
     url = urlsplit(FEEDS[name][1])
     conn = HTTPSConnection(url.hostname, timeout=8)
@@ -62,10 +75,9 @@ def fetch(name):
         conn.request("GET", url.path + ("?"+url.query if url.query else ""),
                      headers={"User-Agent": "Fxiii/0.5.21 public-feed-reader"})
         response = conn.getresponse()
-        require(response.status == 200, "feed_http")
-        body = response.read(MAX_BYTES+1)
-        require(0 < len(body) <= MAX_BYTES, "feed_size")
-        return body.decode("utf-8-sig")
+        if response.status!=200:
+            raise FeedHTTPError(response.status)
+        return decode(response.read(MAX_BYTES+1))
     finally:
         conn.close()
 
@@ -87,6 +99,7 @@ def articles(name, text, now):
     require(len(text) <= MAX_BYTES and not re.search(r"<!DOCTYPE|<!ENTITY", text, re.I), "unsafe_feed")
     official = FEEDS[name][0]
     root = ET.fromstring(text)
+    require(root.tag.split("}")[-1] in ("rss","RDF","feed"), "feed_format")
     for item in root.iter():
         if item.tag.split("}")[-1] not in ("item", "entry"):
             continue
@@ -162,6 +175,7 @@ class Archive:
             CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY,kind TEXT,at REAL,seen REAL,data TEXT);
             CREATE INDEX IF NOT EXISTS recent ON items(kind,at);
             CREATE TABLE IF NOT EXISTS polls(source TEXT PRIMARY KEY,at REAL,success REAL,errors INTEGER);
+            CREATE TABLE IF NOT EXISTS health(source TEXT PRIMARY KEY,at REAL,state TEXT,accepted INTEGER);
             CREATE TABLE IF NOT EXISTS forecasts(at REAL PRIMARY KEY,slot INTEGER,reason TEXT,data TEXT);
             """)
 
@@ -181,13 +195,23 @@ class Archive:
                     old = json.loads(db.execute("SELECT data FROM items WHERE id=?", (ident,)).fetchone()[0])
                     require(dict(old,observed=now)==row, "release_conflict")
             db.execute("INSERT OR REPLACE INTO polls VALUES(?,?,?,0)", (source,now,now))
+            db.execute("INSERT OR REPLACE INTO health VALUES(?,?,?,?)",
+                       (source,now,"ok" if rows else "no_current_items",len(rows)))
+
+    def health(self):
+        with closing(self.connect()) as db:
+            return {s:dict(at=at,state=status,accepted=count) for s,at,status,count in
+                    db.execute("SELECT source,at,state,accepted FROM health")}
 
     def poll(self, source, clock=time.time, download=fetch):
         now = clock()
         with closing(self.connect()) as db:
             last,ok,errors = db.execute("SELECT at,success,errors FROM polls WHERE source=?",
                                         (source,)).fetchone() or (0,None,0)
+            state = db.execute("SELECT state FROM health WHERE source=?", (source,)).fetchone()
         seconds = 21600 if source=="calendar" else 300 if expected_session(now) in ("open","preopen") else 1800
+        if state and state[0] in ("http_401","http_403","http_404","http_429"):
+            seconds = 21600
         if now-last < min(21600,seconds*2**min(errors,4)):
             return
         try:
@@ -214,8 +238,10 @@ class Archive:
                     self.save("calendar",list(calendar(text,now)),source,now)
                 else:
                     self.save("news",list(articles(source,text,now)),source,now)
-        except Exception:
+        except Exception as exc:
+            status = "http_"+str(exc.status) if isinstance(exc,FeedHTTPError) else type(exc).__name__
             with closing(self.connect()) as db, db:
+                db.execute("INSERT OR REPLACE INTO health VALUES(?,?,?,0)", (source,clock(),status))
                 db.execute("INSERT OR REPLACE INTO polls VALUES(?,?,?,?)", (source,clock(),ok,errors+1))
 
     def snapshot(self, now):
