@@ -10,7 +10,7 @@ import statistics
 import time
 from .contracts import Observation, ModelSettings, Usage, require, finite
 from .journal import Journal,canonical
-from . import panel, timesfm, currency, abstention, tick_volume
+from . import panel, timesfm, currency, abstention, tick_volume, event_clock
 from .research import ResearchLedger
 from .mesh import core, forecast
 from .derived.registry import placement
@@ -46,6 +46,7 @@ VOLUME_ANCHORS=tuple(f"recorded/volume/{family}/15/independent"
 class Runtime:
     def __init__(self,root):
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
+        self.review_queue = event_clock.Queue()
         self.ledger=ResearchLedger(self.root/"mesh.sqlite3")
         self.journal=Journal(self.root/"journal.sqlite3")
         self.market_path=self.root/"market-observations.sqlite3"
@@ -205,6 +206,13 @@ class Runtime:
                     result=self.ledger.capture_derived(evidence,anchors,now,atr)
                     evaluations.update(x["status"] for x in result["evaluations"])
         ai_symbol = None
+        triggers = {}
+        if feed["expected_session"] == "open" and not self.journal.emergency():
+            for s, (_, data) in claimed.items():
+                rel = (data["strength"] or {}).get("H1", {}).get("excluding_target_bp")
+                triggers[s] = self.review_queue.update(s, data["frames"], rel, clock())
+        else:
+            self.review_queue = event_clock.Queue()
         if provider1 and settings1 and settings1.enabled and feed["expected_session"] == "open" and not self.journal.emergency():
             available = sorted(s for s, (obs, data) in claimed.items()
                                if data["frames"] and 0 <= clock() - obs.origin <= 60)
@@ -212,13 +220,16 @@ class Runtime:
                 active = {row[0] for row in db.execute(
                     "SELECT DISTINCT symbol FROM mesh_events WHERE account=? AND server=? AND at>=?",
                     (*self.ledger.key, started))}
-            symbols = [s for s in available if s in active]
-            if not symbols and started >= getattr(provider1, "prefer_signals_until", 0):
-                symbols = available
+            for s in active.intersection(available):
+                self.review_queue.pending[s]["mesh"] = started
+                triggers[s] = tuple(sorted(self.review_queue.pending[s]))
+            symbols = [s for s in available if triggers.get(s) and
+                       (s in active or started >= getattr(provider1, "prefer_signals_until", 0)
+                        or any(k not in ("M5", "M15") for k in triggers[s]))]
             if symbols:
                 if not hasattr(self,"last_review"):
                     self.last_review={}
-                ai_symbol=min(symbols,key=lambda s:self.last_review.get(s,0))
+                ai_symbol=min(symbols,key=lambda s:self.review_queue.priority(s, self.last_review))
                 self.last_review[ai_symbol]=started
         # Write the scheduled decision last so the dashboard shows the model's actual review.
         for s in sorted(claimed, key=lambda symbol: symbol == ai_symbol):
@@ -228,7 +239,9 @@ class Runtime:
                            spread_exceeded=(obs.ask-obs.bid) > spread_cap*(.01 if s.endswith("JPY") else .0001),
                            missing_h1="H1" not in d["frames"],
                            strength_bp=(d["strength"] or {}).get("H1",{}).get("excluding_target_bp"))
+            context["decision_events"] = list(triggers.get(s, ()))
             if s == ai_symbol and not self.journal.emergency():
+                self.review_queue.take(s)
                 usage_logged=False
                 try:
                     from . import research_link
