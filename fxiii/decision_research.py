@@ -6,9 +6,9 @@ from random import Random
 from . import mt4_bars as mt
 
 BASE = "ATR_BRACKET"
-PRIMARY = ("context", "edge", "paired", "recent")
-AXES = ("cost", "volume", "alignment", "reversal", "session", "symbol", "regime")
-SHADOW = ("blind", "single", "edge", "paired", "recent", "passed", "runner")
+PRIMARY = ("context", "edge", "paired", "recent", "confirm")
+AXES = ("cost", "volume", "alignment", "reversal", "session", "symbol", "regime", "vote", "cost_volume")
+SHADOW = ("blind", "single", "edge", "paired", "recent", "confirm", "passed", "runner")
 
 
 def options(raw, arms):
@@ -32,13 +32,15 @@ def features(at, row, side, fee):
     strength = "?" if rel is None else "+" if side*rel > 0 else "-" if side*rel < 0 else "0"
     direction = "+" if side*row["slow"] > 0 else "-" if side*row["slow"] < 0 else "0"
     fast = "+" if side*row["fast"] > 0 else "-" if side*row["fast"] < 0 else "0"
-    return dict(cost="small" if width <= fee else "mid" if width <= 3*fee else "wide",
+    facts = dict(cost="small" if width <= fee else "mid" if width <= 3*fee else "wide",
                 volume="missing" if ratio is None else "thin" if ratio < .7 else
                        "low" if ratio <= 1 else "high" if ratio <= 1.5 else "surge",
                 alignment="missing" if set(frames) != set(mt.SECONDS) else
                           "aligned" if mt.aligned(frames, side, "aligned") else "other",
                 reversal=direction+fast+strength, session=mt.broker_time(at)//28800 % 3,
                 regime=row["regime"], width=width)
+    facts["cost_volume"] = facts["cost"]+"/"+facts["volume"]
+    return facts
 
 
 def daily(rows, minimum, days, recent):
@@ -72,11 +74,15 @@ class Trial:
         self.observations = 0
         self.states = {}
         self.transitions = Counter()
+        self.previous_edges = set()
+        self.last_at = None
+        self.attribution = defaultdict(Counter)
 
     def keys(self, rep, arm, f):
         yield rep, arm, "all", "*"
         for axis in self.cfg["axes"]:
-            yield rep, arm, axis, f[axis]
+            if axis != "vote" or axis in f:
+                yield rep, arm, axis, f[axis]
 
     def learn(self, key, group):
         if self.model is not None:
@@ -88,7 +94,10 @@ class Trial:
         day = mt.broker_time(at)//86400
         labels = group["usable"]
         for arm, bp in labels.items():
-            for index in self.keys(rep, arm, group["facts"]):
+            indices = list(self.keys(rep, arm, group["facts"]))
+            if "vote" in self.cfg["axes"]:
+                indices.extend((rep, arm, "vote", v) for v in sorted(group["votes"]))
+            for index in indices:
                 self.add(index, day, bp)
                 if arm != BASE and BASE in labels:
                     self.add(("pair", *index), day, bp-labels[BASE])
@@ -132,6 +141,9 @@ class Trial:
     def choose(self, study, at, eligible, available, facts, choices, tags, prior):
         self.observations += 1
         rng = Random(f"blind/{self.seed}/{at}")
+        ties = Random(f"ties/{self.seed}/{at}")
+        jitter = {}
+        edges = set()
         primary = self.cfg["primary"]
         ranks = defaultdict(dict)
         switch_fee = study.cfg["switch_bp"]
@@ -140,7 +152,10 @@ class Trial:
             path = (offer.symbol, offer.side, study.reps[offer.i], arm)
             if switch is None:
                 switch = switch_fee if prior.get(name) not in (None, (offer.i, arm)) else 0.
-            rank = (score, -offer.i, offer.symbol, offer.side, arm)
+            # Resolve ties once per distinct path, independently of alias count.
+            if path not in jitter:
+                jitter[path] = ties.random()
+            rank = (score, jitter[path], -offer.i, offer.symbol, offer.side, arm)
             table = ranks[name]
             if path not in table or table[path]["rank"] < rank:
                 table[path] = dict(offer=offer.__dict__, arm=arm, rank=rank, switch=switch, basis=info)
@@ -151,6 +166,8 @@ class Trial:
             s, side, i = k
             rep = study.reps[i]
             f = facts[s, side]
+            if "vote" in self.cfg["axes"]:
+                f = dict(f, vote=study.panel[i]["signal"]+"/"+offer.relation)
             vote = {"agree": 1, "oppose": -1}.get(offer.relation, 0)
             if study.panel[i]["policy"] == "contrarian":
                 vote = -vote
@@ -158,12 +175,12 @@ class Trial:
                 if arm == BASE:
                     unique.setdefault((s, side, rep), offer)
                     submit("single", offer, arm, vote, {"axis": "vote"})
-                path = s, side, rep, arm
+                path = s, side, rep, arm, f.get("vote")
                 if path not in estimates:
                     estimates[path] = (self.score(rep, arm, f), self.score(rep, arm, f, "recent"),
                                        self.score(rep, arm, f, paired=True) if arm != BASE else None)
                 full, recent, delta = estimates[path]
-                for name, item in (("edge", full), ("recent", recent), ("paired", full)):
+                for name, item in (("edge", full), ("recent", recent), ("paired", full), ("confirm", full)):
                     switch = switch_fee if prior.get(name) not in (None, (i, arm)) else 0.
                     score = item["lower"]-switch if item else None
                     target = study.panel[i]["target"]*f["width"]
@@ -175,6 +192,11 @@ class Trial:
                               "paired" if name == "paired" and arm != BASE and
                               (delta is None or delta["lower"] <= switch) else
                               "nonpositive" if score <= 0 else "qualified")
+                    if name == "confirm" and reason == "qualified":
+                        identity = (i, s, side, arm)
+                        edges.add(identity)
+                        if self.last_at != at-3600 or identity not in self.previous_edges:
+                            reason = "await_confirmation"
                     self.reasons[name+"/"+reason] += 1
                     info = dict(estimate=item, reason=reason, delta=delta if name == "paired" else None)
                     if reason == "qualified":
@@ -188,10 +210,11 @@ class Trial:
                         switch = switch_fee if prior.get(primary) not in (None, (i, arm)) else 0.
                         submit("alternative", offer, arm, item["lower"]-switch, dict(axis="context"), switch)
 
+        self.previous_edges, self.last_at = edges, at
         if unique:
             offer = unique[rng.choice(sorted(unique))]
             submit("blind", offer, BASE, 0., {"axis": "random"})
-        for name in ("blind", "single", "edge", "paired", "recent"):
+        for name in ("blind", "single", "edge", "paired", "recent", "confirm"):
             if ranks[name]:
                 choices[name] = max(ranks[name].values(), key=lambda c: c["rank"])
         current = choices.get(primary)
@@ -203,6 +226,12 @@ class Trial:
         if ranks["alternative"]:
             choices["runner" if current else "passed"] = max(
                 ranks["alternative"].values(), key=lambda c: c["rank"])
+        elif current is None and "single" in choices:
+            # No supported score at all: still precommit one falsifiable alternative.
+            c = choices["single"]
+            order = (c["offer"]["i"], c["arm"])
+            cost = switch_fee if prior.get(primary) not in (None, order) else 0.
+            choices["passed"] = dict(c, switch=cost, basis=dict(reason="no_estimate", axis="vote"))
         for name in SHADOW:
             if name in choices and name not in ("runner", "passed"):
                 c = choices[name]
@@ -214,6 +243,9 @@ class Trial:
         self.states["last"] = state
         for name, c in choices.items():
             self.mix[name][str(c["offer"]["i"])] += 1
+            estimate = c.get("basis", {}).get("estimate")
+            if estimate:
+                self.attribution[name][estimate["axis"]] += 1
         if "blind" in choices:
             self.joint[at] = dict.fromkeys(choices)
 
@@ -257,4 +289,4 @@ class Trial:
                               without_best_day_bp=without("day/"), without_best_pair_bp=without("pair/"))
         return dict(primary=self.cfg["primary"], observations=self.observations,
                     diagnostics=rows, reasons=self.reasons, vs_blind=dict(self.deltas),
-                    transitions=self.transitions, cost_bands=self.margins)
+                    transitions=self.transitions, cost_bands=self.margins, drivers=dict(self.attribution))

@@ -181,7 +181,7 @@ def tracks(events):
 def alternatives(plan, packet):
     if replay.BASE not in packet["exits"]:
         return
-    for name in ("edge", "paired", "recent"):
+    for name in ("edge", "paired", "recent", "confirm"):
         yield "meta", ["counts"], dict(decision=dict(primary=name))
     # Remove one source of information at a time. A matching full model
     # must be present in the experiment for interpreting these contrasts.
@@ -344,7 +344,9 @@ def signature(plan, spec):
         return digest(dict(d.c.config(grid, i), end=None))
     extra = {}
     if "decision" in spec:
-        extra["decision"] = decisions.options(spec["decision"], spec["exits"])
+        normalized = decisions.options(spec["decision"], spec["exits"])
+        if normalized != decisions.options({"primary":"context"}, spec["exits"]):
+            extra["decision"] = normalized
     return digest(dict(panel=sorted(map(identity, spec["ids"])), exits=sorted(spec["exits"]), **extra,
                        minimum=cfg["minimum"], rules=sorted(digest(dict(r, id=identity(r["id"])))
                                                             for r in cfg["rules"])))

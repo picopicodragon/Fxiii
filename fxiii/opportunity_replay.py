@@ -23,8 +23,8 @@ def legacy_spec(spec):
 
 def locked(spec,home):
     prior=previous.locked(legacy_spec(spec),home)
-    if "decision" in spec:
-        prior["decision"]=decisions.options(spec["decision"],prior["exits"])
+    if "decision" in spec or BASE in prior["exits"]:
+        prior["decision"]=decisions.options(spec.get("decision",dict(primary="context")),prior["exits"])
         prior["spec"]=spec
     code=sha256(prior["code"].encode()+Path(__file__).read_bytes()+
                 Path(decisions.__file__).read_bytes()).hexdigest()
@@ -278,7 +278,8 @@ class Research:
                     if available[s]:
                         self.pending[at,s,side,rep]=dict(entries=entries,choices=choices,
                             expected=available[s],done={},partial=Counter(),
-                            facts=facts.get((s,side)),usable={})
+                            facts=facts.get((s,side)),usable={},
+                            votes={self.panel[t[0]]["signal"]+"/"+t[2] for t in entries if t[-1]})
         return dict(at=at,l1=evidence,choices=choices,reason=reason,filters=reasons,
                     eligible=len(eligible),outside=len(tags)-len(eligible))
 
@@ -384,6 +385,8 @@ class Research:
             if status:
                 self.finish(key,arm,status)
             else:
+                if e.get("branch"):
+                    self.counts["exit_branch/"+e["branch"]]+=1
                 part=self.pending[key]["partial"]
                 part[arm]+=e["bp"]
                 if e["closed"]:

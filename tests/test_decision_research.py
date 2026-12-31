@@ -84,6 +84,43 @@ class DecisionTests(TestCase):
         with self.assertRaises(ValueError):
             frozen.learn(None, None)
 
+    def test_confirm_restarts_after_gap_without_seeing_validation_returns(self):
+        def spaced(key, label, *args):
+            if label != "202203":
+                return spread(key, label)
+            return [frame(hour(label, j)) for j in (48, 49, 51, 52)]
+        with patch.object(d.mt, "month_frames", side_effect=spaced):
+            result = self.run_stage(decision=dict(primary="confirm", days=3))
+        rows = [r for r in op.records(result/"decisions.jsonl.gz") if r["phase"]=="validation"]
+        self.assertEqual([r["reason"] for r in rows], ["pass", "select", "pass", "select"])
+        self.assertIn("passed", rows[0]["choices"])
+        self.assertNotIn("passed", rows[1]["choices"])
+        self.assertEqual(rows[0]["choices"]["passed"]["basis"]["reason"], "await_confirmation")
+
+    def test_cost_and_missing_are_distinct_and_features_can_be_ablated(self):
+        at, fs, _ = frame(hour("202203",48))
+        row = op.sim.observe(at,fs,{})["USDJPY"]
+        facts = research.features(at,dict(row, frames={}, atr=.01),1,2.1)
+        self.assertEqual(facts["cost_volume"],"small/missing")
+        self.assertEqual(facts["alignment"],"missing")
+        self.assertEqual(research.features(at,dict(row,volume={"H1":.6}),1,2.1)["volume"],"thin")
+        model = research.Trial(dict(axes=["cost"],days=3),5,2.,4)
+        for i in range(30):
+            model.add((1,"a","all","*"),i,-1)
+            model.add((1,"a","cost","small"),i,4)
+        scores = research.Trial(model.cfg,5,2.,4,model.export())
+        self.assertEqual(scores.score(1,"a",facts)["axis"],"cost")
+        self.assertGreater(scores.score(1,"a",facts)["lower"],0)
+        self.assertEqual(scores.score(1,"a",dict(facts,cost="wide"))["lower"],-1)
+
+    def test_default_shadows_do_not_change_legacy_account(self):
+        result = self.run_stage()
+        phase = book.dynamic_review(result)["summary"]["phases"]["validation"]
+        self.assertEqual(phase["decision"]["primary"],"context")
+        self.assertEqual(phase["methods"]["context"]["closed"],8)
+        self.assertEqual(phase["methods"]["blind"]["closed"],8)
+        self.assertEqual(phase["methods"]["edge"]["pass"],8)
+
     def test_exit_locks_once_and_stop_wins(self):
         def position():
             return exit_book.Position("USDJPY",1,100.,0,1.,1.,1.5,2.,exit_book.SWITCH,{"at":0})
