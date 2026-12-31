@@ -124,7 +124,12 @@ def management(spec,panel,home):
 
 
 def seal(spec,home):
-    """All new plans use continuous exits unless the archived API is requested."""
+    """Discovery is the default for new research."""
+    from . import discovery, exit_book
+    return discovery.seal({"exits":list(exit_book.EXITS),**spec},home)
+
+
+def seal_continuous(spec,home):
     from . import continuous_replay, exit_book
     return continuous_replay.seal({"exits":list(exit_book.EXITS),**spec},home)
 
@@ -155,7 +160,7 @@ def seal_legacy(spec,home):
     return key
 
 
-def run(key,home):
+def run(key,home,*,stage="all",workers=1):
     if len(key)!=64 or set(key)-set("0123456789abcdef"):
         raise ValueError("plan_id")
     folder=home/"dynamic"/key
@@ -163,6 +168,11 @@ def run(key,home):
     if sha256(raw).hexdigest()!=key:
         raise ValueError("changed_plan")
     plan=json.loads(raw)
+    if plan["version"]=="dynamic-4":
+        from . import discovery
+        return discovery.run(folder,home,plan,stage,workers)
+    if stage!="all" or workers!=1:
+        raise ValueError("discovery_only")
     if plan["version"]=="dynamic-3":
         from . import continuous_replay
         return continuous_replay.run(folder,home,plan)
@@ -230,14 +240,19 @@ def main():
     group.add_argument("--seal",type=Path)
     group.add_argument("--run")
     cli.add_argument("--legacy",action="store_true",help="Explicit archived dynamic-2 protocol")
+    cli.add_argument("--continuous",action="store_true",help="Explicit dynamic-3 protocol")
+    cli.add_argument("--stage",choices=("all","scan","mine","select","account"),default="all")
+    cli.add_argument("--workers",type=int,default=1)
     args=cli.parse_args()
     if args.seal:
+        if (args.legacy and args.continuous) or args.stage!="all" or args.workers!=1:
+            cli.error("choose one protocol; stage and workers are run options")
         spec=book.read(args.seal)
         if args.legacy and "exits" in spec:
             cli.error("legacy plans cannot use continuous exits")
-        print((seal_legacy if args.legacy else seal)(spec,c.HOME))
+        print((seal_legacy if args.legacy else seal_continuous if args.continuous else seal)(spec,c.HOME))
     else:
-        print(run(args.run,c.HOME))
+        print(run(args.run,c.HOME,stage=args.stage,workers=args.workers))
 
 
 if __name__=="__main__":

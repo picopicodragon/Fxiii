@@ -1,81 +1,138 @@
-import json
-from contextlib import closing
+"""Offline discovery regressions. All bars, inputs and hypotheses are synthetic."""
 from pathlib import Path
-import sqlite3
-import tempfile
-import time
-import unittest
+from tempfile import TemporaryDirectory
+from unittest import TestCase
 from unittest.mock import patch
+import json
 
-from fxiii import discovery as d, abstention, currency
-from fxiii.runtime import Runtime
+from fxiii import discovery as lab, dynamic_l2 as d, codex_research as book
+from test_dynamic_l2 import FIRST, SECOND, A, B, GRID, frame, hour
 
 
-class DiscoveryTests(unittest.TestCase):
-    def test_features_and_privacy(self):
-        def quote(rate):
-            return dict(bid=100,ask=100.01,frames={"M15":[[0,100],[900,rate]]})
-        snap={"quotes":{"USDJPY":quote(101),"EURJPY":quote(102)}}
-        x=d.features("USDJPY",900,quote(101),snap,
-                     [dict(received=901,origin=899,facts={"frame":"H1","return_20_bp":500})])
-        self.assertNotIn("lead_USDJPY",x)
-        self.assertNotIn("return_H1",x)
-        self.assertGreater(x["lead_EURJPY"],0)
-        pick={"rule":{"group":["panel","USDJPY",900],"side":0,"tests":[["lead_EURJPY",2,1]]},
-              "stats":dict(n=40,days=3,net=4,stress2=3,stress3=2,delta=1,missing=0)}
-        for role in ("propose","challenge"):
-            message,labels=d.prompt(pick,role)
-            self.assertNotIn("JPY",message)
-            self.assertIn("PASS",labels)
+def plan(label):
+    return dict(kind="mt4",source=dict(dataset="fixture",period=label),
+                axes=json.loads(d.encode(list(GRID.items()))),
+                limits=d.c.t.cap.LIMITS,cost=2.,execution=False)
 
-    def test_grammar_and_costs(self):
-        rows=[(i*d.DAY,dict(move_M15=i,spread=i+1,lead_GBPUSD=i),
-               (i-4,3-i,.5)) for i in range(12)]
-        trials=d.screen(("panel","EURUSD",900),rows)
-        self.assertEqual({r["family"] for r,s in trials},
-                         {"threshold","anomaly","combination","reverse","leader","formula"})
-        rule={"side":0,"tests":[["move_M15",4,1]]}
-        stats=d.measures(rows+[(13*d.DAY,dict(move_M15=20),None)],rule)
-        self.assertEqual((stats["n"],stats["missing"]),(7,1))
-        self.assertEqual(stats["stress3"],stats["net"]-1)
-        self.assertFalse(d.passes(stats,100,1))
-        good=d.measures([(i*d.DAY,dict(move_M15=6),(4,-5,.5)) for i in range(25)],rule)
-        self.assertTrue(d.passes(good,100,1))
-        self.assertFalse(d.passes(good,10000000,1))
 
-    def test_nonoverlap_and_cutoff(self):
-        with tempfile.TemporaryDirectory() as home:
-            root=Path(home)
-            rt=Runtime(root)
-            abstention.refresh(rt,1000)
-            with closing(sqlite3.connect(root/"discovery.sqlite3")) as db:
-                db.row_factory=sqlite3.Row
-                db.executescript(d.SCHEMA)
-                for t in (1000,1900,2800):
-                    db.execute("INSERT INTO samples VALUES('panel',?,'USDJPY',?,'{}')",(t,t))
-                for t,v in [(1000,50),(1010,100),(1911,101),(2810,104),(3711,103)]:
-                    db.execute("INSERT INTO universe_quotes VALUES('USDJPY',?,?,?,?)",(t,t,v,v+.01))
-                key=("panel","USDJPY",900)
-                self.assertEqual(len(d.enrich(db,root,0,3800)[key]),1)
-                rows=d.enrich(db,root,0,4000)[key]
-                self.assertEqual([r[0] for r in rows],[1000,2800])
-                self.assertGreater(rows[0][2][0],0)
-                self.assertLess(rows[1][2][0],0)
+def frames(key,label,*unused):
+    return [frame(hour(label,48+i)) for i in range(8)]
 
-    def test_pipeline_freeze(self):
-        with tempfile.TemporaryDirectory() as home:
-            root=Path(home)
-            rt=Runtime(root)
-            now=int(time.time()//900)*900-36000
-            abstention.refresh(rt,now)
-            for i in range(600):
-                at=now+i*60
-                price=100+i*.02
-                q=dict(bid=price,ask=price+.001,quote_at=at,frames={"M15":[[0,100],[900,price]]})
-                currency.record(root/"currency.sqlite3",{"USDJPY":q},{"frames":{}},at)
-            with patch.object(d.panel,"vote",side_effect=AssertionError("unexpected network")):
-                report=d.refresh(rt)
-                self.assertGreater(report["trials"],0)
-                self.assertEqual(report["run"],d.refresh(rt)["run"])
-                self.assertEqual(report["reviews"],[])
-                self.assertFalse(report["execution"])
+
+class DiscoveryTests(TestCase):
+    def setUp(self):
+        temp=TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home=Path(temp.name)
+        for owner,name,fn in ((d.c,"load_plan",plan),(d.mt,"guard_window",lambda *args:None),
+                              (d.mt,"month_frames",frames)):
+            stub=patch.object(owner,name,side_effect=fn)
+            stub.start()
+            self.addCleanup(stub.stop)
+        fields=dict.fromkeys(book.FIELDS["hypothesis"],"fixture")
+        fields.update(train="2022-01-01/2022-03-01",validation="2022-03-01/2022-04-01")
+        note=book.append(self.home/"codex","hypothesis",fields)
+        self.spec=dict(plans={m:m for m in ("202201","202202","202203")},validation="202203",
+                       ids=[FIRST,SECOND],fixed=FIRST,seed=41,hypothesis=note,
+                       meta=dict(minimum=5,tune="202202"),exits=["ATR_BRACKET","TP-00"])
+
+    def run_stage(self,stage="all",**kw):
+        key=d.seal(dict(self.spec,**kw),self.home)
+        return d.run(key,self.home,stage=stage)
+
+    def test_default_research_all_sides_and_independent_account(self):
+        result=self.run_stage("select")
+        report=book.dynamic_review(result)
+        self.assertIsNone(report["account"])
+        self.assertEqual(report["summary"]["version"],"dynamic-4")
+        phase=report["summary"]["phases"]["validation"]
+        self.assertEqual(phase["counts"]["closed"],8*2*2*2)
+        self.assertEqual(phase["methods"]["context"]["closed"],8)
+        self.assertEqual(phase["selection"]["selected"]["closed"],8)
+        self.assertEqual(phase["selection"]["alternative"]["closed"],56)
+        self.assertEqual(phase["vs_bracket"]["TP-00"]["n"],32)
+        before=d.digest_file(result/"summary.json")
+        self.run_stage("account")
+        reviewed=book.dynamic_review(result)
+        self.assertTrue(reviewed["account"]["validation"]["eligible_for_comparison"])
+        self.assertEqual(before,d.digest_file(result/"summary.json"))
+        self.assertEqual(reviewed["summary"]["total_net"],None)
+        with patch.object(d.mt,"month_frames",side_effect=AssertionError):
+            self.run_stage()
+        self.assertEqual(d.digest_file(result/"summary.json"),before)
+
+    def test_excluded_and_passed_survive_without_conversion_or_capital(self):
+        forced=d.c.index(GRID,dict(A,session=2))
+        def without_fx(*args):
+            out=frames(*args)
+            for _,fs,_ in out:
+                fs["USDJPY"]["fx"]=None
+            return out
+        with patch.object(d.mt,"month_frames",side_effect=without_fx):
+            result=self.run_stage(ids=[FIRST,forced],meta=dict(minimum=20,tune="202202"))
+        data=book.dynamic_review(result)
+        v=data["summary"]["phases"]["validation"]
+        self.assertEqual(v["counts"]["hypotheses"],64)
+        self.assertEqual(v["counts"]["closed"],64)
+        self.assertGreater(v["selection"]["outside"]["closed"],0)
+        self.assertGreater(v["selection"]["pass"]["wins"],0)
+        self.assertGreater(v["selection"]["pass"]["losses"],0)
+        self.assertTrue(data["discovery"]["outside"])
+        self.assertFalse(data["account"]["validation"]["eligible_for_comparison"])
+
+    def test_aliases_share_paths_without_merging_labels(self):
+        alias=d.c.index(GRID,dict(A,end=30))
+        duplicate=d.c.index(GRID,dict(A,signal="fast"))
+        result=self.run_stage(ids=[FIRST,alias,duplicate])
+        r=book.dynamic_review(result)["summary"]
+        counts=r["scan"]["validation"]["counts"]
+        self.assertEqual(counts["panel_paths"],64)
+        self.assertEqual(counts["unique_paths"],32)
+        self.assertEqual(counts["closed"],32)
+        self.assertEqual(r["phases"]["validation"]["counts"]["closed"],64)
+
+    def test_unavailable_exit_is_not_a_loss(self):
+        result=self.run_stage(exits=["ATR_BRACKET","AI_REVERSE"])
+        summary=book.dynamic_review(result)["summary"]
+        scan=summary["scan"]["validation"]["counts"]
+        self.assertEqual(scan["missing_evidence"],32)
+        self.assertEqual(scan["closed"],32)
+        missing=summary["phases"]["validation"]["by_exit"]["AI_REVERSE"]
+        self.assertNotIn("mean",missing)
+
+    def test_future_labels_cannot_change_any_validation_choices(self):
+        first=self.run_stage("select")
+        def changed(key,label,*rest):
+            if label=="202203":
+                return [frame(hour(label,48+i),up=False) for i in range(8)]
+            return frames(key,label,*rest)
+        with patch.object(d.mt,"month_frames",side_effect=changed):
+            other=self.run_stage("select",seed=42)
+        def choices(result):
+            return [r["choices"] for r in lab.records(result/"decisions.jsonl.gz")]
+        self.assertEqual(choices(first),choices(other))
+        def net(result):
+            return book.dynamic_review(result)["summary"]["phases"]["validation"]["methods"]["context"]["net_bp"]
+        self.assertGreater(net(first),net(other))
+
+    def test_concurrent_positions_missing_labels_and_boundary(self):
+        def sparse(key,label,*rest):
+            out=frames(key,label,*rest)
+            for at,fs,rows in out:
+                rows["USDJPY"]=[((at+j*60)*1000,100.,100.,100.,100.) for j in range(60)]
+            # No further frames required after the gap. All paths get an explicit outcome.
+            out[-1][2].clear()
+            return out
+        with patch.object(d.mt,"month_frames",side_effect=sparse):
+            result=self.run_stage("select",exits=["PROTECT"])
+        r=book.dynamic_review(result)["summary"]["scan"]["validation"]["counts"]
+        self.assertEqual(r["unresolved"],28)
+        self.assertEqual(r["missing_entry"],4)
+        self.assertEqual(r.get("closed",0),0)
+
+    def test_tamper_is_not_silently_resumed(self):
+        folder=self.run_stage("scan")
+        with (folder/"training/ledger.gz").open("ab") as f:
+            f.write(b"x")
+        with self.assertRaisesRegex(ValueError,"changed_shard"):
+            self.run_stage("mine")
