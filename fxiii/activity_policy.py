@@ -107,12 +107,23 @@ def candidates(menu,ctx,model,mask,timings=None):
     return out
 
 
+def material_pressure(x,rule):
+    if not rule.macro_weight or x.macro is None:
+        return None
+    return -x.macro if rule.name=="macro_contrary" else x.macro
+
+
+def timeframe_phase(x):
+    v = x.ev.route.view
+    return x.timing.phase(v.week,v.day,v.h4,v.hour)
+
+
 def center(x,rule):
     if rule.center != "auto":
         return rule.center
     v = x.ev.route.view
     return tf.center(dict(W1=v.week,D1=v.day,H4=v.h4,H1=v.hour),
-                     x.macro if rule.macro_weight else None,
+                     material_pressure(x,rule),
                      x.macro_risk if rule.macro_weight else None)
 
 
@@ -150,8 +161,8 @@ def rank(x,rule):
         elif x.phase=="sustained":
             edge += .12*x.support
     # L2 is the first consumer of both sources. Never convert missing news to a vote.
-    if x.macro is not None and rule.macro_weight:
-        pressure = -x.macro if rule.name=="macro_contrary" else x.macro
+    pressure = material_pressure(x,rule)
+    if pressure is not None:
         conflict = edge*pressure<0
         weight = rule.macro_weight
         if conflict and rule.name=="conflict_fade":

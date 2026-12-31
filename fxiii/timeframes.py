@@ -17,6 +17,22 @@ class Timing(NamedTuple):
     execution: int | None
     ticks: int | None = None
 
+    def phase(self, week, day, swing, hour):
+        """Descriptive only. Expanding alignment from small to large scales is a hypothesis."""
+        if not swing or not hour or not day or self.short is None:
+            return "unclear"
+        if swing == day:
+            if hour == swing:
+                return "aligned" if self.short == swing else "short_adjustment"
+            if self.short == swing:
+                return "resuming"
+            if self.short == -swing and self.setup == self.execution == swing:
+                return "early_recovery"
+            return "hour_adjustment"
+        if week == day and hour == swing and self.short == day:
+            return "countermove"
+        return "divergent"
+
     def entry(self, side):
         # One M15 observation, not an independent vote for the trade side.
         if self.short == -side:
@@ -66,7 +82,8 @@ def center(values, pressure=None, risk=None):
 
 def evidence(states):
     move = {tf: f["last_move"] for tf,f in states.items() if tf in ROLES}
-    return dict(roles=ROLES.copy(),
-                structure={tf:move.get(tf) for tf in ("W1","D1","H4","H1")},
-                timing=dict(zip(Timing._fields, Timing(move.get("M15"), move.get("M5"),
-                            move.get("M1"), states.get("M15",{}).get("last_ticks")))))
+    structure = {tf:move.get(tf) for tf in ("W1","D1","H4","H1")}
+    timing = Timing(move.get("M15"),move.get("M5"),move.get("M1"),
+                    states.get("M15",{}).get("last_ticks"))
+    return dict(roles=ROLES.copy(),structure=structure,timing=timing._asdict(),
+                phase=timing.phase(*structure.values()))

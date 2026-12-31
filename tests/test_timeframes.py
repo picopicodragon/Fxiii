@@ -37,6 +37,7 @@ class Timeframes(unittest.TestCase):
         self.assertEqual(pol.center(x,RULE),"H4")
         y = candidate(h4=-1)._replace(macro=.8)
         self.assertEqual(pol.center(y,RULE),"D1")
+        self.assertEqual(pol.center(y,replace(RULE,name="macro_contrary")),"H4")
         self.assertEqual(pol.center(y,replace(RULE,macro_weight=0)),"H4")
         self.assertEqual(pol.center(candidate(h4=0),RULE),"H1")
         settings = macro_lab.design(1,"stress",0,1,1)
@@ -57,6 +58,15 @@ class Timeframes(unittest.TestCase):
             self.assertEqual((a.kind,a.reason),("wait",reason))
             self.assertEqual(pol.review(AT,[x],b,replace(rule,timing=False),False).kind,"open")
 
+    def test_scale_relationship_is_symmetric(self):
+        for side in (1,-1):
+            slow = (side,side,side,-side)
+            early = tf.Timing(-side,side,side)
+            self.assertEqual(early.phase(*slow),"early_recovery")
+            self.assertEqual(early._replace(short=side).phase(*slow),"resuming")
+            self.assertEqual(early.phase(side,-side,-side,-side),"aligned")
+            self.assertEqual(early.phase(side,side,0,-side),"unclear")
+
     def test_exit_priority(self):
         b = entry(1)
         x = candidate(tf.Timing(-1,-1,-1),mark=101.)
@@ -73,7 +83,8 @@ class Timeframes(unittest.TestCase):
         self.assertEqual(result["counts"]["timing_pullback"],1)
         self.assertEqual(result["counts"]["center_H4"],1)
         self.assertEqual(result["entries"],0)
-        self.assertEqual(result["actions"][0][-1][0][-1],"pullback")
+        self.assertEqual(result["actions"][0][-1][0][-2:],("pullback","short_adjustment"))
+        self.assertEqual(result["counts"]["phase_short_adjustment"],1)
         rows = macro_lab.experiment(steps,CFG,["persistent"],[replace(RULE,macro_weight=0)],0,{})
         self.assertEqual(rows["persistent","full"]["timing_pullback"],1)
 

@@ -153,7 +153,8 @@ def reason(a,menu,rule):
         value,e,_ = policy.rank(x,rule)
         rows.append((e.route.symbol,e.route.side,value,x.state,x.forecasts,x.phase,x.source,
                      x.direction,x.support,x.failure,x.pressure,x.cost,
-                     policy.center(x,rule),x.timing,policy.timing(x,e.route.side,rule)))
+                     policy.center(x,rule),x.timing,policy.timing(x,e.route.side,rule),
+                     policy.timeframe_phase(x)))
     return (a.kind,a.reason,a.mode,a.score,a.style,
             a.evidence.route.symbol if a.evidence else None,rows)
 
@@ -210,6 +211,7 @@ def play(steps,rule,cfg,legacy,detail=False,branch=None,trace=None):
                 route = a.evidence.route
                 item = next(x for x in menu if x.ev.route.symbol==route.symbol)
                 b.counts["center_"+policy.center(item,rule)] += 1
+                b.counts["phase_"+policy.timeframe_phase(item)] += 1
                 b.counts["timing_"+policy.timing(item,route.side,rule)] += 1
             if detail and not legacy_mode:
                 b.actions.append((at,*reason(a,menu,rule)))

@@ -169,7 +169,7 @@ def accumulate(stats,key,base,trial,trace,other,coverage):
     c.update(compare(base,trial,trace,other))
     c.update(coverage)
     for field,value in trial["counts"].items():
-        if field.startswith(("center_","timing_")):
+        if field.startswith(("center_","timing_","phase_")):
             c[field] += value
     if base["net"] is not None and trial["net"] is not None:
         c["max_episode_dd"]=max(c["max_episode_dd"],trial["dd"])
