@@ -208,11 +208,11 @@ class JointTests(TestCase):
             spec=dict(plans={k:k for k in ("202201","202202")},validation="202202",
                       ids=[FIRST,SECOND,other],fixed=FIRST,seed=8,hypothesis=h,exits=["ATR_BRACKET"])
             default={k:v for k,v in spec.items() if k!="exits"}
-            full=d.seal(default,home)
+            full=d.seal_continuous(default,home)
             full_plan=book.read(home/"dynamic"/full/"plan.json")
             self.assertEqual(full_plan["exits"],list(law.EXITS))
             self.assertEqual(full_plan["version"],"dynamic-3")
-            key=d.seal(spec,home)
+            key=d.seal_continuous(spec,home)
             root=home/"dynamic"/key
             plan_data=book.read(root/"plan.json")
             self.assertEqual(len(plan_data["candidates"]),2)

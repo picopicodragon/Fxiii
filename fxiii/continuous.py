@@ -92,12 +92,13 @@ class Offer:
         return self.i,self.relation,self.aligned,self.regime
 
 
-def options(at, evidence, panel, seed, rules, counts):
+def options(at, evidence, panel, seed, rules, counts, *, research=False):
     """L2 sees both sides even when no L1 expert votes for either."""
     clock=mt.broker_time(at)
     for i,x in panel.items():
         for s,r in evidence.items():
-            if not r["fx"] or not all(isfinite(r[k]) and r[k]>0 for k in ("price","atr","fx")):
+            required=("price","atr") if research else ("price","atr","fx")
+            if not all(r[k] and isfinite(r[k]) and r[k]>0 for k in required):
                 counts["market_missing"]+=1
                 continue
             if x["session"] not in (-1,clock//28800%3):
@@ -368,10 +369,10 @@ class Study:
             a.update(normal_jpy=pos.realized*gross/10000,adverse_jpy=adverse*gross/10000,
                      strict_jpy=0. if touched else pos.realized*gross/10000)
 
-    def process(self,at,fs,rows,contexts,orders,learn=True):
+    def process(self,at,fs,rows,contexts,orders,learn=True,*,matched=True):
         events=[]
         queue=[]
-        if any(not b and name=="ATR_BRACKET" for _,name,b,_,_ in orders):
+        if matched and any(not b and name=="ATR_BRACKET" for _,name,b,_,_ in orders):
             self.cohorts[at]=dict(remaining=sum(not b for _,_,b,_,_ in orders),other={})
         for o,name,funded,fee,lots in orders:
             start=at+60*(o.delay+self.cfg["latency"])
@@ -389,7 +390,7 @@ class Study:
                     if learn and not closed:
                         self.memory.unresolved[o.cell(),name]+=1
                 events.append(dict(status="missing_entry",scheduled=planned,closed_session=closed,
-                                   arm=name,id=o.i,funded=funded))
+                                   arm=name,id=o.i,symbol=s,side=o.side,funded=funded))
                 continue
             start,entry=fill
             x=self.panel[o.i]
@@ -412,7 +413,7 @@ class Study:
                 audit.update(delayed_entries=1,delay_minutes=pos.entry_delay)
             if pos.window_gaps:
                 audit["partial_window"]+=1
-            gross=lots*allocation.PAPER.size*entry*f["fx"]
+            gross=lots*allocation.PAPER.size*entry*f["fx"] if funded else 0.
             if funded:
                 self.account.max_lev=max(self.account.max_lev,gross/self.account.equity)
             self.active.append((o,pos,funded,gross))
@@ -439,7 +440,7 @@ class Study:
                         events.append(dict(ev,id=o.i,arm=pos.arm,funded=funded,
                                            gap_minutes=pos.gap_minutes,entry_delay=pos.entry_delay,
                                            window_gaps=pos.window_gaps,
-                                           symbol=s,opened=pos.opened))
+                                           symbol=s,side=o.side,opened=pos.opened))
                         if funded:
                             b=self.account
                             gain=gross*ev["bp"]/10000
@@ -466,7 +467,7 @@ class Study:
                     if learn:
                         self.memory.unresolved[o.cell(),pos.arm]+=1
                 events.append(dict(status="unresolved",id=o.i,arm=pos.arm,
-                                   funded=funded,reason=str(error),opened=pos.opened))
+                                   symbol=s,side=o.side,funded=funded,reason=str(error),opened=pos.opened))
                 continue
             if not pos.reason:
                 queue.append((o,pos,funded,gross))
