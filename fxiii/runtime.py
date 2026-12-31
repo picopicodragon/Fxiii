@@ -17,7 +17,7 @@ from .derived.registry import placement
 from .derived import volume, relative
 from .market_feed import collect,default_root,expected_session
 from .selection import run as select, AISelector, candidates_from_ledger
-from . import layer_one, layer_two, layer_three, public_macro
+from . import layer_one, layer_two, layer_three, public_macro, fundamentals
 
 # Fixed diversified starting anchors, not a ranking and no activation of any trade.
 # Only a bounded subset is registered in the new prospective ledger.
@@ -41,6 +41,14 @@ ANCHORS=(
 VOLUME_ANCHORS=tuple(f"recorded/volume/{family}/15/independent"
                      for family in volume.FAMILIES if family not in ("V_BREAKOUT","V_DIVERGENCE","V_FUTURES_OI"))+tuple(
     f"recorded/relative_volume/{family}/M15/{basis}" for family in relative.FAMILIES[:8] for basis in ("raw","seasonal"))
+
+
+def review_priority(queue, symbol, active, last, claimed):
+    """Use paired evidence only to break equal priority and age, without excluding missing inputs."""
+    urgent,previous,_=queue.priority(symbol,last)
+    obs,data=claimed[symbol]
+    paired=fundamentals.evaluate(data.get("macro"),symbol,obs.received) is not None
+    return (symbol not in active,urgent,previous,not paired,symbol)
 
 
 class Runtime:
@@ -169,6 +177,8 @@ class Runtime:
         except (ValueError, sqlite3.Error, OSError, KeyError, TypeError):
             current = None
             self.macro_health = "archive_error"
+        if current and self.macro_health=="unavailable":
+            self.macro_health="restored_partial" if current.get("rejected") else "restored"
         forecast_counts = Counter()
         expired=0
         for s,d in feed["observations"].items():
@@ -253,7 +263,7 @@ class Runtime:
             if symbols:
                 if not hasattr(self,"last_review"):
                     self.last_review={}
-                ai_symbol=min(symbols,key=lambda s:(s not in active,self.review_queue.priority(s, self.last_review)))
+                ai_symbol=min(symbols,key=lambda s:review_priority(self.review_queue,s,active,self.last_review,claimed))
                 self.last_review[ai_symbol]=started
         # Write the scheduled decision last so the dashboard shows the model's actual review.
         for s in sorted(claimed, key=lambda symbol: symbol == ai_symbol):

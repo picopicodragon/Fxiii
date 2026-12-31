@@ -215,6 +215,14 @@ def handoff(plan,settings,phases,frozen):
                 continue
             name,g=row["scenario"],row["context"]
             tune=phases["tuning"]["profiles"][name][g]
+            if row["status"]=="missed_alternative":
+                alternatives=[k for k,v in phases["validation"]["profiles"][name][g].items() if v["robust"]]
+                tasks.append(dict(kind="missed",scenario=name,context=g,policy=p,
+                    alternatives=alternatives,status=row["status"],
+                    claim="無視を選んだ調整条件が有効な代案を見落とした可能性がある。",
+                    counterexample="評価期で発見した代案は事後選択。新規の未使用期間でのみ再検証する。",
+                    reject_if="事前固定した代案の費用控除後差益が再現しなければ棄却。"))
+                continue
             tasks.append(dict(kind="policy",scenario=name,context=g,policy=p,
                 tuning=tune[p],validation=row["validation"],status=row["status"],
                 claim=f"{g} で {name} の材料を {p} で扱うと、無視した場合より費用控除後の局面損益が改善する。",

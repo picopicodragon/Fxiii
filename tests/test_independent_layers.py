@@ -16,6 +16,23 @@ import test_selection as choices
 
 
 class IndependentLayers(unittest.TestCase):
+    def test_paired_priority_respects_waiting_and_activity(self):
+        from fxiii import event_clock, fundamentals as f
+        from fxiii.runtime import review_priority
+        from types import SimpleNamespace
+        m=f.pair(dict(version=1,origin=0,at=NOW-30,as_of=NOW-32,valid_until=NOW+50,
+                      id="macro:"+"1"*64,model_id=1,prompt=2,
+                      legs={"USD":f.leg(direction=1,confidence=.7),"JPY":f.leg(direction=-1,confidence=.6)}),
+                 "USDJPY",NOW)
+        obs=SimpleNamespace(received=NOW)
+        claimed={"AUDJPY":(obs,{"macro":None}),"USDJPY":(obs,{"macro":m})}
+        queue=event_clock.Queue()
+        def pick(active,last):
+            return min(claimed,key=lambda s:review_priority(queue,s,active,last,claimed))
+        self.assertEqual(pick(set(),{}),"USDJPY")
+        self.assertEqual(pick({"AUDJPY"},{}),"AUDJPY")
+        self.assertEqual(pick(set(),{"USDJPY":NOW-600}),"AUDJPY")
+
     def test_forecast_receipt_not_outcome(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -41,6 +58,10 @@ class IndependentLayers(unittest.TestCase):
             payload = inputs.payload(obs,[],"exploratory_shadow",NOW,[])
             answer = integrated(payload)
             l2.validate(answer,inputs)
+            answer["assessment"]["confidence"] = .6
+            with self.assertRaisesRegex(ValueError,"invalid_view"):
+                l2.validate(answer,inputs)
+            answer = integrated(payload)
             answer["assessment"]["macro_weight"] = .1
             with self.assertRaises(ValueError):
                 l2.validate(answer,inputs)
