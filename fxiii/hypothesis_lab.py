@@ -204,6 +204,10 @@ def brief(home, source):
     panel = dict(plan["candidates"])
     events = registry(home)
     return dict(packet, fingerprint=digest(packet), questions=QUESTIONS, prompts=list(seeds(plan, data)),
+                assignment=["Codexは根拠を引用し三階層の機序、予測、反例、棄却条件を案ごとに記述する。",
+                            "目安は20～30案。重複案を増やさず、対立案と各層を一つずつ戻した対照を含める。",
+                            "候補外と見送り、費用と欠測、未決済の両面を調べる。決済数を目標にしない。",
+                            "再利用した期間は探索専用。新しい計算を開始せず、登録と実行を分ける。"],
                 draft=dict(source=source, fingerprint=digest(packet), reserve_from="",
                            proposals=list(starting_points(packet, plan))),
                 axes={k: v for k, v in grid_for(panel).items() if k != "end"},
@@ -239,7 +243,12 @@ def variant(plan, patch):
             if (axis not in grid or axis == "end" or type(value) is bool or value not in grid[axis]
                     or value == "pass" or value == panel[i][axis]):
                 raise ValueError("axis")
-        mapping[i] = d.c.index(grid, dict(panel[i], **delta))
+        # The archived panel omits the retired deadline. Decode the ID only
+        # to preserve its old radix when mapping to the existing grid.
+        original = d.c.config(grid, i)
+        if {k: v for k, v in original.items() if k != "end"} != panel[i]:
+            raise ValueError("different_grid")
+        mapping[i] = d.c.index(grid, dict(original, **delta))
     configs = {j: d.c.config(grid, j) for j in mapping.values()}
     if len({digest(dict(x, end=None)) for x in configs.values()}) != len(panel):
         raise ValueError("duplicate_candidate")
@@ -442,7 +451,7 @@ def main():
     cli.add_argument("--workers", type=int, choices=(1, 2, 3))
     args = cli.parse_args()
     home = d.c.HOME
-    if args.workers and not args.run_batch:
+    if args.workers and args.run_batch is None:
         cli.error("--workers requires --run-batch")
     if args.brief:
         output = brief(home, args.brief)

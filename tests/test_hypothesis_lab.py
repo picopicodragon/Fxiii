@@ -87,6 +87,7 @@ class HypothesisLabTests(TestCase):
                 self.assertNotEqual(i, FIRST)
                 self.assertEqual(locked["spec"]["fixed"], i)
                 self.assertEqual(dict(locked["candidates"])[i]["stop"], 3)
+                self.assertNotIn("end", dict(locked["candidates"])[i])
         with self.assertRaisesRegex(ValueError, "development_only"):
             lab.prepare(self.home, self.submit(self.dev))
         with self.assertRaisesRegex(ValueError, "workers"):
