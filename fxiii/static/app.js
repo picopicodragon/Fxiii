@@ -85,7 +85,7 @@ function renderSkips(){
       r.n,r.settled,r.missing,number(r.bp),number(r.stress_bp)]));
  const cohort=$("skip-cohort").value;
  const horizon=Number($("skip-horizon").value);
- const names={model_abstained:"AI見送り",interval_wait:"判定周期待ち",layer1_ai_disabled:"第1層無効の記録",
+ const names={layer2_ai_disabled:"第2層無効",layer2_not_scheduled:"第2層判定待ち",layer_input_invalid:"判断資料の不備",model_abstained:"AI見送り",interval_wait:"判定周期待ち",layer1_ai_disabled:"第1層無効の記録",
    layer1_not_scheduled:"今回の対象外",outlook_uncertain:"相場判断不確実",decision_failed:"判断エラー",
    layer1_failed_or_stale:"第1層失敗・期限切れ",market_observation_unavailable:"市場観測なし",
    no_contextually_qualified_candidate:"適格候補なし",provider_paused:"AI接続休止",emergency_stop:"緊急停止",
@@ -125,7 +125,7 @@ function renderSelection(j){
  const names=[{none:"買い固定",consensus:"一致",trend:"順張り"},
   {regime:"局面別",strength:"値動き順",fixed:"ドル円限定",random:"無作為",pass:"見送り"},
   {fixed:"固定",risk:"損失幅連動",adaptive:"強度・損失連動"}];
- table($("replay-grid"),["第1層","第2層","配分","約定","欠測","概算円","費用3倍 円","最大DD %","最大倍率"],
+ table($("replay-grid"),["旧定量方式","第2層","配分","約定","欠測","概算円","費用3倍 円","最大DD %","最大倍率"],
    Object.entries(replay?.rows || {}).map(([key,v])=>[
     ...key.split("/").map((x,i)=>names[i][x]||x),v.counts.filled||0,v.counts.missing||0,
     number(v.modeled_jpy),number(v.stress3_jpy),number(v.max_drawdown*100),number(v.peak_leverage)]));
@@ -170,7 +170,9 @@ function renderSelection(j){
  const comparisons=new Map((d?.comparisons||[]).map(x=>[x.option_id,x.reason]));
  const when=j.latest_l2?new Date(j.latest_l2.at*1000).toLocaleString("ja-JP"):"";
  $("selection-summary").textContent=d?[when,d.symbol||"全体",d.status==="hypothetical_selection"?"仮想採用":"取引しない",d.reason,d.model||"AI未呼出",d.option_id||""].join(" / "):"未判定";
- $("selection-outlook").textContent=r?.outlook?["第1層",r.outlook.regime,r.outlook.direction,r.outlook.reason].join(" / "):"第1層AI判断なし";
+ const a=r?.model_response?.assessment;
+ $("selection-outlook").textContent=a?["第2層",a.regime,a.direction,"材料 "+a.fundamental.direction,"定量 "+a.technical.direction,"材料重視度 "+a.macro_weight,a.weight_reason,a.conflict,a.lag,a.invalidation,a.exit_plan].join(" / "):
+   r?.outlook?["旧判定",r.outlook.regime,r.outlook.direction,r.outlook.reason].join(" / "):"統合判断なし";
  table($("selection-options"),["候補・方向原理","売買/分","状態","全体 決済","局面 決済/日","局面 費用2倍EV","局面 費用3倍EV","下限/カバー率","気配費用 bp","比較理由"],(r?.options||[]).map(o=>{
    const l=o.contextual_validation||{},g=o.global_validation||{};
    return [o.candidate_id+" / "+o.source,o.side+" / "+number(o.horizon_seconds/60),o.option_id===d?.option_id?"仮想採用":o.status,number(g.closed),number(l.closed)+" / "+number(l.days),number(l.policy_stress2),number(l.policy_stress3),number(l.lcb)+" / "+number(Number.isFinite(l.coverage)?100*l.coverage:null)+"%",number(o.spread_bp),comparisons.get(o.option_id)||o.explanation];

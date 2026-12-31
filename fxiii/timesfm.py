@@ -87,7 +87,7 @@ def run(provider, series, transport=query):
         prices.extend(seq)
     # Fixed job reservation, no fabricated token consumption or bill settlement.
     policy = Budget(limit,provider.policy.max_calls_per_day,0,0,1,1,operation_daily_jpy=5)
-    ident = provider.ledger.reserve("L1","bigquery_forecast",model,INTERVAL,policy,time.time(),1,
+    ident = provider.ledger.reserve("L3","bigquery_forecast",model,INTERVAL,policy,time.time(),1,
                                     fixed_job_jpy=2.5)
     status = "cloud_failed"
     try:

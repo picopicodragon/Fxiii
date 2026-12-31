@@ -53,7 +53,7 @@ class Ledger:
         date=datetime.fromtimestamp(now,JST);month=date.strftime("%Y-%m");day=date.strftime("%Y-%m-%d")
         cost=policy.estimate(policy.max_input_tokens,policy.max_output_tokens)
         if operation=="bigquery_forecast" or fixed_job_jpy is not None:
-            require((layer,operation)==("L1","bigquery_forecast") and model in ("TimesFM 2.5","TimesFM 3.0")
+            require((layer,operation)==("L3","bigquery_forecast") and model in ("TimesFM 2.5","TimesFM 3.0")
                     and fixed_job_jpy==2.5 and interval>=43200, "invalid_fixed_job")
             cost=fixed_job_jpy
         with closing(self.connect()) as db,db:
@@ -67,11 +67,11 @@ class Ledger:
                 if cap is None:
                     continue
                 spent = db.execute(f"""SELECT COALESCE(SUM(COALESCE(actual_jpy,reserved_jpy)),0)
-                                       FROM ai_calls WHERE {column}=? AND layer=? AND operation=?""",
+                                       FROM ai_calls WHERE {column}=? AND (layer=? OR operation='bigquery_forecast') AND operation=?""",
                                    (period, layer, operation)).fetchone()[0]
                 require(spent + cost <= cap, "operation_budget_gate")
             require(db.execute("SELECT COUNT(*) FROM ai_calls WHERE day=?",(day,)).fetchone()[0]<policy.max_calls_per_day,"daily_call_gate")
-            last=db.execute("SELECT MAX(at) FROM ai_calls WHERE layer=? AND operation=?",(layer,operation)).fetchone()[0]
+            last=db.execute("SELECT MAX(at) FROM ai_calls WHERE (layer=? OR operation='bigquery_forecast') AND operation=?",(layer,operation)).fetchone()[0]
             require(last is None or now-last>=interval,"interval_gate")
             return db.execute("INSERT INTO ai_calls(at,month,day,layer,operation,model,reserved_jpy,status) VALUES(?,?,?,?,?,?,?,'reserved')",(now,month,day,layer,operation,model,cost)).lastrowid
     def finish(self,ident,policy,input_tokens,output_tokens,status):

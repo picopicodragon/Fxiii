@@ -48,7 +48,7 @@ def route(root, name, *, discovery=False):
 
 
 def compact(layer, data):
-    if layer == "L1":
+    if layer in ("L1","L3"):
         frames = {r["facts"]["frame"]: round(r["facts"]["return_20_bp"], 4)
                   for r in data.values() if r["facts"].get("frame") in ("M1","M5","M15","W1","H1","H4","D1")
                   and finite(r["facts"].get("return_20_bp"))}
@@ -147,7 +147,7 @@ def submit(provider, layer, obs, data, primary):
         if not (root / "panel.local.json").is_file():
             return
         inputs, labels = compact(layer,data)
-        identities = labels if layer=="L1" else ["PASS"]+[o["option_id"] for o in data["options"]]
+        identities = labels if layer in ("L1","L3") else ["PASS"]+[o["option_id"] for o in data["options"]]
         message = canonical({"task":"Estimate FX direction or choose best supported option. "
                              "Abstain if uncertain. Reply with one exact label only.",
                              "labels":labels, "input":inputs})

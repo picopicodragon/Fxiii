@@ -12,7 +12,7 @@ from fxiii import public_macro as feeds, layer_one as l1, technical, selection
 from fxiii.contracts import ModelSettings
 from fxiii.forward import ResearchProvider
 from fxiii.runtime import Runtime
-from test_market_runtime import fixture, NOW
+from test_market_runtime import fixture, NOW, integrated
 import test_selection as choices
 
 RSS = """<rss><channel><item><title>Federal Reserve policy</title>
@@ -122,18 +122,13 @@ class LayerOneTests(unittest.TestCase):
                 if "headlines" in payload:
                     biases = {c:dict(bias="UNKNOWN",confidence=0,reason="missing",citations=[]) for c in l1.CURRENCIES}
                     biases["USD"]=dict(bias="UP",confidence=.6,reason="Fed",citations=[0])
-                    reply = dict(currencies=biases,risks=[],counterargument="test")
+                    reply = dict(currencies=biases,risks=[],counterargument="test",
+                                 scenarios=[dict(driver="test",impact="test",duration="test",refutation="test")]*2)
                 else:
-                    obs = payload["observation"]
-                    reply = dict(observation_id=obs["id"],regime="range",direction="NEUTRAL",confidence=.5,
-                                 valid_until=NOW+120,reason="test",evidence_ids=list(payload["evidence"]),
-                                 fundamental=dict(direction="BUY",confidence=.6,reason="f"),
-                                 technical=dict(direction="SELL",confidence=.7,reason="t"),
-                                 risk_flags=[],counterargument="test",
-                                 horizons={h:dict(direction="UNKNOWN",confidence=0) for h in l1.HORIZONS})
+                    reply = integrated(payload)
                 return dict(status="completed",usage=dict(input_tokens=200,output_tokens=100),
                             output=[dict(type="message",content=[dict(type="output_text",text=json.dumps(reply))])])
-            p.transport=mock
+            p.transport=p.selection.transport=mock
             p.clock=lambda:NOW-610
             self.assertFalse(l1.refresh(rt,p))
             (root/"layer1-consent.local.json").write_text('{"scope":"fxiii-public-macro-v1","openai_analysis":true}')
@@ -146,13 +141,22 @@ class LayerOneTests(unittest.TestCase):
             self.assertIsNone(l1.latest(rt.macro,NOW+6590))
             with closing(rt.macro.connect()) as db:
                 self.assertIsNone(l1.plan(db,NOW,[],[]))
-            p.clock=lambda:NOW
-            result=rt.cycle(root/"bridge",2.5,clock=p.clock,provider1=p,settings1=p.settings,exploratory=True)
+            p.clock=p.selection.clock=lambda:NOW
+            result=rt.cycle(root/"bridge",2.5,clock=p.clock,provider2=p.selection,settings2=p.selection.settings,exploratory=True)
             self.assertFalse(result["execution"])
             self.assertEqual(len(calls),2)
-            detail=rt.journal.view()["latest_l2_review"]["payload"]["research_context"]["layer_one"]
-            self.assertEqual(detail["relation"],"disagree")
-            self.assertEqual(detail["macro"]["legs"]["USD"]["bias"],"UP")
+            detail=rt.journal.view()["latest_l2_review"]["payload"]
+            self.assertEqual(detail["model_response"]["assessment"]["conflict"],"disagree")
+            self.assertEqual(detail["layer_one"]["legs"]["USD"]["bias"],"UP")
+            self.assertNotIn("observation",calls[0])
+            self.assertNotIn("outlook",calls[1])
+            self.assertIn("H4",calls[1]["layer_three"]["facts"]["frames"])
+            self.assertTrue(p.ready(NOW))
+            self.assertFalse(p.selection.ready(NOW+1))
+            with self.assertRaises(ValueError):
+                l1.validate_request(dict(calls[0],price=1))
+            with self.assertRaises(ValueError):
+                p.call("L1","outlook",p.settings,calls[1],l1.MACRO)
             self.assertNotIn("Federal Reserve policy",json.dumps(calls[1]))
             record["assessment"]["currencies"]["USD"]["citations"]=[100]
             with self.assertRaises(ValueError):

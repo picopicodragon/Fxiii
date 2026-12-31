@@ -5,7 +5,7 @@ import math
 from collections import defaultdict, Counter
 from .contracts import require, finite, Usage
 from .journal import canonical
-from . import panel, allocation
+from . import panel, allocation, layer_two
 from .mesh import core, validation as mv
 
 POLICY_VERSION="contextual-selection-v2"
@@ -184,12 +184,16 @@ RESPONSE_SCHEMA={"type":"object","additionalProperties":False,
             "properties":{"option_id":{"type":"string"},"reason":{"type":"string"}},"required":["option_id","reason"]}}},
     "required":["observation_id","option_id","reason","evidence_ids","comparisons"]}
 
+def response_schema(payload):
+    return layer_two.schema(RESPONSE_SCHEMA) if payload.get("policy")==layer_two.POLICY else RESPONSE_SCHEMA
+
+
 class AISelector:
     def __init__(self,provider):
         self.provider=provider
         self.challenger=getattr(provider, "challenger", None)
     def select_contextual(self,payload,settings):
-        return self.provider.call("L2","contextual_selection",settings,payload,RESPONSE_SCHEMA)
+        return self.provider.call("L2","contextual_selection",settings,payload,response_schema(payload))
 
 INSTRUCTIONS="""第1層の相場判断を基に、現在の局面に適する戦略を第3層の候補から比較して選択する。
 単純に過去成績最大の候補を選ばない。売買原理、方向、時間軸、通貨、局面固有の成績、
@@ -201,6 +205,9 @@ evidence_idsにはoutlook.evidence_idsから最低1件、採用時は採用候�
 全て仮想研究であり、注文・ユーザー承認・リスク解除を行わない。"""
 
 def validate_choice(raw,obs,outlook,options):
+    if isinstance(outlook,layer_two.Inputs):
+        layer_two.validate(raw,outlook)
+        raw={k:v for k,v in raw.items() if k!="assessment"}
     require(isinstance(raw,dict) and set(raw)==set(RESPONSE_SCHEMA["properties"]) and raw["observation_id"]==obs.id,"choice_schema_or_identity")
     def good(s):return isinstance(s,str) and 0<len(s.strip())<=1600
     require(good(raw["reason"]),"choice_reason_missing")
@@ -226,7 +233,7 @@ def independent_review(client, payload, obs, outlook, options, journal, clock):
         obs.validate(now)
         outlook.validate(obs, now)
         require(not journal.emergency(), "emergency_stop")
-        raw, usage = client.call("L2", "independent_selection", client.settings, payload, RESPONSE_SCHEMA)
+        raw, usage = client.call("L2", "independent_selection", client.settings, payload, response_schema(payload))
         journal.use(usage, clock())
         finished = clock()
         obs.validate(finished)
@@ -239,7 +246,7 @@ def independent_review(client, payload, obs, outlook, options, journal, clock):
 
 
 def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,strength=None,research_context=None,ticks=None,paper_account=None):
-    """Run after L1 has independently validated its response. Actual model can
+    """Combine independent inputs or evaluate an archived Outlook. Actual model can
     choose null even if candidates qualify. Never fall back to a mechanical pick.
     exploratory=True is an explicit paper-only experiment, not a qualified decision.
     """
@@ -252,9 +259,15 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,s
     review["research_context"] = research_context or {}
     try:
         obs.validate(now);outlook.validate(obs,now)
-        review["outlook"]=asdict(outlook)
+        independent=isinstance(outlook,layer_two.Inputs)
+        if independent:
+            result["policy"]=layer_two.POLICY
+            review.update(layer_one=outlook.fundamental,layer_three=outlook.quantitative)
+        else:
+            review["outlook"]=asdict(outlook)
         layer_one=(research_context or {}).get("layer_one")
-        uncertain=outlook.direction=="UNKNOWN" or outlook.regime=="unknown" or outlook.direction=="NEUTRAL" and outlook.regime!="range"
+        uncertain=not independent and (outlook.direction=="UNKNOWN" or outlook.regime=="unknown"
+                                       or outlook.direction=="NEUTRAL" and outlook.regime!="range")
         if uncertain and not (exploratory is True and layer_one):
             result["reason"]="outlook_uncertain"
             try:
@@ -270,7 +283,7 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,s
             review["permitted_ids"] = [o.option_id for o in permitted]
             # Old/unqualified evidence can never produce a qualified decision.
             result["considered"]=len(opts);result["permitted"]=len(permitted)
-            if not permitted:result["reason"]="no_contextually_qualified_candidate"
+            if not permitted and not (independent and exploratory is True):result["reason"]="no_contextually_qualified_candidate"
             elif journal.emergency():result["reason"]="emergency_stop"
             elif not settings.enabled or selector is None:result["reason"]="layer2_ai_disabled"
             else:
@@ -287,6 +300,9 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,s
                 if ticks:
                     review["tick_volume"]=payload["tick_volume"]=ticks
                     payload["instructions"]+=" tick_volumeは配信元の価格更新回数。取引量や売買方向と混同せず、季節調整の有無と反証を確認する。"
+                if independent:
+                    payload=outlook.payload(obs,permitted,result["mode"],now,review["research_context"].get("decision_events",[]))
+                    review["submitted"]=payload
                 review["payload_sha256"]=digest(payload)
                 try:
                     raw,usage=selector.select_contextual(payload,settings)
@@ -301,7 +317,10 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,s
                 finished=clock();obs.validate(finished);outlook.validate(obs,finished)
                 selected=validate_choice(raw,obs,outlook,permitted)
                 if isinstance(selector, AISelector):
-                    panel.submit(selector.provider,"L2",obs,payload,raw["option_id"] or "PASS")
+                    panel_data=payload
+                    if independent:
+                        panel_data=dict(outlook=raw["assessment"]["technical"],options=[asdict(o) for o in permitted])
+                    panel.submit(selector.provider,"L2",obs,panel_data,raw["option_id"] or "PASS")
                 challenger = getattr(selector, "challenger", None)
                 if challenger:
                     review["independent"] = independent_review(
@@ -310,7 +329,12 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,s
                     obs.validate(finished)
                     outlook.validate(obs, finished)
                 result.update(reason=raw["reason"],evidence_ids=raw["evidence_ids"],comparisons=raw["comparisons"],decided_at=finished)
-                result["allocation"]=allocation.recommendation(selected,outlook.confidence,paper_account)
+                if independent:
+                    result["assessment"]=raw["assessment"]
+                    quality=raw["assessment"]["confidence"]
+                else:
+                    quality=outlook.confidence
+                result["allocation"]=allocation.recommendation(selected,quality,paper_account)
                 if selected:
                     result.update(status="hypothetical_selection",strategy_id=selected.candidate_id,option_id=selected.option_id,
                         side=selected.side,horizon_seconds=selected.horizon_seconds,source=selected.source,qualification=selected.status,

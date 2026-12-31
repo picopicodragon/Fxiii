@@ -43,7 +43,6 @@ class ResearchProvider(Provider):
         self.selection = self if role == "L1" else None
         self.challenger = None
         self.legacy = "layers" not in config
-        self.swing_review = not self.legacy
         if not self.legacy:
             layers = config["layers"]
             if role == "L1":
@@ -72,9 +71,10 @@ class ResearchProvider(Provider):
         require((layer, operation) in allowed
                 and settings == self.settings and self.failure is None, "invalid_research_scope")
         consent(self.root)
-        if (payload.get("analysis")=="currency_fundamentals" or
-                (payload.get("layer_one") or {}).get("macro") or
-                any(r["facts"].get("fundamental") for r in payload.get("evidence",{}).values())):
+        if layer=="L1":
+            require(schema==layer_one.MACRO,"fundamental_only")
+            layer_one.validate_request(payload)
+        if layer=="L1" or payload.get("layer_one"):
             require(public_macro.approved(self.root,"openai_analysis"),"macro_consent_required")
         require(not (self.root/"forward.stop").exists(),"stopped")
         require(not self.journal.emergency() and self.ledger.monthly_limit() is not None, "paused")
@@ -86,12 +86,16 @@ class ResearchProvider(Provider):
                 self.failure = code if code.startswith("provider_http_") and code[14:].isdigit() else type(exc).__name__
             raise
 
-    def ready(self, now):
+    def ready(self, now, *, selection=False):
         if self.failure or self.journal.emergency():
             return False
         consent(self.root)
         with closing(self.ledger.connect()) as db:
-            last = db.execute("SELECT MAX(at) FROM ai_calls WHERE layer='L1' AND operation='outlook'").fetchone()[0]
+            if self.legacy:
+                last = db.execute("SELECT MAX(at) FROM ai_calls WHERE operation IN ('outlook','contextual_selection')").fetchone()[0]
+            else:
+                operation = "contextual_selection" if selection or self.role=="L2" else "outlook"
+                last = db.execute("SELECT MAX(at) FROM ai_calls WHERE operation=?",(operation,)).fetchone()[0]
         if not self.legacy:
             self.prefer_signals_until = (last or 0) + self.settings.interval_seconds + 300
         return last is None or now - last >= self.settings.interval_seconds
@@ -102,16 +106,18 @@ def observe(runtime, provider, bridge, spread):
     if provider:
         try:
             if provider.ready(time.time()):
-                if getattr(provider,"swing_review",False) and layer_one.refresh(runtime,provider):
-                    options["idle_reason"] = "shared_fundamental_review"
-                else:
-                    options = dict(provider1=provider, provider2=provider.selection, settings1=provider.settings,
-                                   settings2=provider.selection.settings, exploratory=True)
+                layer_one.refresh(runtime,provider)
+        except (ValueError,OSError,TypeError,AttributeError,sqlite3.Error,KeyError):
+            runtime.macro_health = "unavailable"
+        selector = provider.selection
+        try:
+            if selector.ready(time.time(),selection=True):
+                options = dict(provider2=selector,settings2=selector.settings,exploratory=True)
             else:
                 options["idle_reason"] = ("emergency_stop" if runtime.journal.emergency() else
-                                          "provider_paused" if provider.failure else "interval_wait")
-        except (ValueError, OSError, TypeError, AttributeError):
-            provider.failure = "configuration_unavailable"
+                                          "provider_paused" if selector.failure else "interval_wait")
+        except (ValueError, OSError, TypeError, AttributeError,sqlite3.Error):
+            selector.failure = "configuration_unavailable"
             options["idle_reason"] = "provider_paused"
     if getattr(provider,"cloud_enabled",False):
         options["cloud_provider"] = provider

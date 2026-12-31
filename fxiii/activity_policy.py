@@ -20,6 +20,7 @@ class Rule:
     follow: float = .55
     delay: int = 1
     uncertainty: float = .7
+    macro_weight: float = .35
 
 
 def designs(rounds):
@@ -31,13 +32,16 @@ def designs(rounds):
         "same_recovery","other_recovery","no_size","late_size","no_exit","no_direction",
         "mid_only","bid_only","ask_only","no_boundary","freeze","cash","reverse",
         "now","wait","random","clock","legacy","legacy_fixed")]
+    rules += [Rule("quant_only",macro_weight=0),Rule("macro_emphasis",macro_weight=.7),
+              Rule("conflict_wait"),Rule("conflict_fade")]
     rng = Random(520)
+    weights = Random(521)
     for i in range(rounds):
         rules.append(Rule("search%03d"%(i+1),threshold=rng.uniform(.07,.36),
                           switch=rng.uniform(.14,.86),trail=rng.uniform(.45,1.6),
                           size=rng.uniform(.27,.65),pulse=rng.uniform(.1,1.3),
                           follow=rng.uniform(-.45,1.),delay=rng.choice([0,1,2]),
-                          uncertainty=rng.uniform(0,1.5)))
+                          uncertainty=rng.uniform(0,1.5),macro_weight=weights.uniform(0,.8)))
     return rules
 
 
@@ -54,6 +58,7 @@ class Candidate(NamedTuple):
     support: float
     phase: str
     source: object
+    macro: float | None = None
 
 
 def candidates(menu,ctx,model,mask):
@@ -113,6 +118,18 @@ def rank(x,rule):
             edge *= -.55
         elif x.phase=="sustained":
             edge += .12*x.support
+    # L2 is the first consumer of both sources. Never convert missing news to a vote.
+    if x.macro is not None and rule.macro_weight:
+        conflict = edge*x.macro<0
+        weight = rule.macro_weight
+        if conflict and rule.name=="conflict_fade":
+            weight = .8
+        elif x.state=="shock":
+            weight *= .5
+        edge = (1-weight)*edge+weight*x.macro
+        if conflict and rule.name=="conflict_wait":
+            edge = 0.
+            return -1.,x.ev,x
     cost = x.cost+rule.uncertainty*diff
     if c.hour//4 in (0,5) and rule.name!="no_boundary":
         cost += .12
