@@ -52,13 +52,23 @@ def market(obs, frames, peers, strength, ticks, carry, forecasts):
             continue
         returns = [10000*math.log(b["c"]/a["c"]) for a,b in zip(bars,bars[1:])]
         volumes = [b.get("v") for b in bars]
-        change = None
+        change = coupling = lead = lag = None
         if all(finite(v) and v>=0 for v in volumes) and sum(volumes[-10:-5]):
             change = round(sum(volumes[-5:])/sum(volumes[-10:-5])-1,4)
+            delta = [math.log1p(b)-math.log1p(a) for a,b in zip(volumes,volumes[1:])]
+            def corr(x,y):
+                try:
+                    return round(statistics.correlation(x,y),4)
+                except statistics.StatisticsError:
+                    return None
+            coupling = corr(delta,returns)
+            lead = corr(delta[:-1],returns[1:])
+            lag = corr(delta[1:],returns[:-1])
         states[tf] = dict(closed=frame["origin"],return_bp=round(sum(returns),4),
                           volatility_bp=round(statistics.pstdev(returns),4),
                           acceleration_bp=round(sum(returns[-5:])-sum(returns[-10:-5]),4),
-                          tick_change=change,indicators=frame.get("metrics"))
+                          tick_change=change,price_tick_corr=coupling,ticks_lead=lead,
+                          ticks_lag=lag,indicators=frame.get("metrics"))
     anchor = frames.get("H1")
     correlations = {}
     if anchor:

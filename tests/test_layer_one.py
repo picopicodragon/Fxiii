@@ -158,6 +158,16 @@ class LayerOneTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.call("L1","outlook",p.settings,calls[1],l1.MACRO)
             self.assertNotIn("Federal Reserve policy",json.dumps(calls[1]))
+            from fxiii import macro_replay
+            digest = macro_replay.freeze(root,rt.macro.path)
+            history = macro_replay.load(root,digest)
+            self.assertIsNone(history.at(NOW-611))
+            self.assertEqual(history.at(NOW)["id"],record["id"])
+            self.assertIsNone(history.at(NOW+6590))
+            self.assertIsNone(macro_replay.contrast(history.at(NOW),"USDJPY",NOW))
+            (root/"macro-snapshots"/(digest+".json")).write_text("[]")
+            with self.assertRaises(ValueError):
+                macro_replay.load(root,digest)
             record["assessment"]["currencies"]["USD"]["citations"]=[100]
             with self.assertRaises(ValueError):
                 l1.validate_macro(record["assessment"],calls[0])

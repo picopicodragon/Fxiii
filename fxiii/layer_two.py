@@ -17,7 +17,7 @@ ASSESSMENT = object_schema({
     "risk_flags":{"type":"array","items":S},"exit_plan":S,
     "horizons":object_schema({h:VIEW for h in HORIZONS})})
 INSTRUCTIONS = """第2層だけが統合判断する。第1層の両通貨の背景と第3層の定量状態を独立に読み、
-fundamentalとtechnicalをペア方向で記録。材料なし・両通貨不明はfundamental UNKNOWN、信頼度とmacro_weightは0。
+fundamentalとtechnicalをペア方向で記録。材料なし・両通貨不明はfundamental UNKNOWN。材料方向UNKNOWNは信頼度とmacro_weightを0。
 片脚欠測、鮮度、矛盾、価格への織り込みと時間差を検討。macro_weightは局面ごとの相対的重視度で勝率ではない。
 H4中心にD1/W1と短期足を照合。horizonsは分単位、UNKNOWNの信頼度は0。出来高は更新回数。
 強弱は対象除外を優先。同源情報を重複加点しない。全signalsをresearchとoption_idで照合し、
@@ -41,6 +41,9 @@ class Inputs:
     def validate(self,obs,now):
         obs.validate(now)
         q = self.quantitative["facts"]
+        require(all(x["closed"]<=obs.received for x in q["frames"].values())
+                and all(x["origin"]<=x["issued"]<=obs.received and self.valid_until<=x["target"]
+                        for x in q["timesfm"]), "unavailable_at_decision")
         require(obs.id==self.observation_id and obs.symbol==q["symbol"] and obs.received==q["at"]
                 and evidence_id("L3",q)==self.quantitative["id"] and bool(q["frames"])
                 and now<self.valid_until<=obs.origin+120,"invalid_quantitative_input")
@@ -79,6 +82,8 @@ def validate(raw,inputs):
     require(finite(weight) and 0<=weight<=1,"weight")
     if not inputs.fundamental or all(x["bias"]=="UNKNOWN" for x in inputs.fundamental["legs"].values()):
         require(a["fundamental"]["direction"]=="UNKNOWN" and weight==0,"fabricated_macro")
+    if a["fundamental"]["direction"]=="UNKNOWN":
+        require(weight==0,"unknown_macro_weight")
     def text(v):
         return isinstance(v,str) and 0<len(v.strip())<=800
     require(isinstance(a["risk_flags"],list) and all(text(x) for x in a["risk_flags"])

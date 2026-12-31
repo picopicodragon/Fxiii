@@ -206,6 +206,8 @@ evidence_idsにはoutlook.evidence_idsから最低1件、採用時は採用候�
 
 def validate_choice(raw,obs,outlook,options):
     if isinstance(outlook,layer_two.Inputs):
+        require(isinstance(raw,dict) and set(raw)==set(RESPONSE_SCHEMA["properties"])|{"assessment"},
+                "invalid_combined_schema")
         layer_two.validate(raw,outlook)
         raw={k:v for k,v in raw.items() if k!="assessment"}
     require(isinstance(raw,dict) and set(raw)==set(RESPONSE_SCHEMA["properties"]) and raw["observation_id"]==obs.id,"choice_schema_or_identity")
@@ -265,7 +267,7 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,s
             review.update(layer_one=outlook.fundamental,layer_three=outlook.quantitative)
         else:
             review["outlook"]=asdict(outlook)
-        layer_one=(research_context or {}).get("layer_one")
+        layer_one=None if independent else (research_context or {}).get("layer_one")
         uncertain=not independent and (outlook.direction=="UNKNOWN" or outlook.regime=="unknown"
                                        or outlook.direction=="NEUTRAL" and outlook.regime!="range")
         if uncertain and not (exploratory is True and layer_one):

@@ -170,7 +170,7 @@ function renderSelection(j){
  const comparisons=new Map((d?.comparisons||[]).map(x=>[x.option_id,x.reason]));
  const when=j.latest_l2?new Date(j.latest_l2.at*1000).toLocaleString("ja-JP"):"";
  $("selection-summary").textContent=d?[when,d.symbol||"全体",d.status==="hypothetical_selection"?"仮想採用":"取引しない",d.reason,d.model||"AI未呼出",d.option_id||""].join(" / "):"未判定";
- const a=r?.model_response?.assessment;
+ const a=d?.assessment;
  $("selection-outlook").textContent=a?["第2層",a.regime,a.direction,"材料 "+a.fundamental.direction,"定量 "+a.technical.direction,"材料重視度 "+a.macro_weight,a.weight_reason,a.conflict,a.lag,a.invalidation,a.exit_plan].join(" / "):
    r?.outlook?["旧判定",r.outlook.regime,r.outlook.direction,r.outlook.reason].join(" / "):"統合判断なし";
  table($("selection-options"),["候補・方向原理","売買/分","状態","全体 決済","局面 決済/日","局面 費用2倍EV","局面 費用3倍EV","下限/カバー率","気配費用 bp","比較理由"],(r?.options||[]).map(o=>{
