@@ -18,6 +18,7 @@ from .derived import volume, relative
 from .market_feed import collect,default_root,expected_session
 from .selection import run as select, AISelector, candidates_from_ledger
 from .ai_openai import Analyst
+from . import layer_one, public_macro
 
 # Fixed diversified starting anchors, not a ranking and no activation of any trade.
 # Only a bounded subset is registered in the new prospective ledger.
@@ -47,6 +48,10 @@ class Runtime:
     def __init__(self,root):
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
         self.review_queue = event_clock.Queue()
+        self.macro = public_macro.Archive(self.root)
+        self.macro_health = "unavailable"
+        self.l1_state = {}
+        self.reviewed_macro = {}
         self.ledger=ResearchLedger(self.root/"mesh.sqlite3")
         self.journal=Journal(self.root/"journal.sqlite3")
         self.market_path=self.root/"market-observations.sqlite3"
@@ -158,12 +163,23 @@ class Runtime:
         settled=self.settle(clock())
         self.ledger.tick(clock())
         claimed = {}
+        try:
+            current = layer_one.latest(self.macro,started) if public_macro.approved(self.root,"openai_analysis") else None
+        except (ValueError, sqlite3.Error, OSError, KeyError, TypeError):
+            current = None
+            self.macro_health = "archive_error"
         forecast_counts = Counter()
         for s,d in feed["observations"].items():
-            obs=Observation(**d["observation"]);now=clock()
+            now=clock()
+            obs=Observation(**d["observation"])
             try:obs.validate(now)
             except ValueError:continue
             if not self.claim_cycle(obs,now):continue
+            d["macro"] = layer_one.pair_context(current,s) if current and current["valid_until"]>now else None
+            d["changes"] = layer_one.transitions(self.l1_state,s,d["frames"],(obs.bid+obs.ask)/2,
+                                                d.get("carry"),d["macro"])
+            layer_one.pair_evidence(d,d["changes"])
+            obs=Observation(**d["observation"])
             claimed[s] = (obs, d)
             strength = next((r["facts"]["currency_strength"] for r in d["evidence"].values()
                              if "currency_strength" in r["facts"]),None)
@@ -174,7 +190,7 @@ class Runtime:
             if feed["expected_session"] == "open":
                 status = self.capture_forecast(obs, frames, d["condition"], now, spread_cap)
                 forecast_counts[status] += 1
-            self.journal.decision("INPUT",{"observation":asdict(obs),"evidence":d["evidence"],"fundamental_evidence":"unavailable"},now)
+            self.journal.decision("INPUT",{"observation":asdict(obs),"evidence":d["evidence"],"fundamental_evidence":d["fundamental_evidence"]},now)
             if len(h)>=15:
                 atr=statistics.mean(max(b["h"],a["c"])-min(b["l"],a["c"]) for a,b in zip(h[-15:],h[-14:]))
                 vf={}
@@ -210,6 +226,12 @@ class Runtime:
         if feed["expected_session"] == "open" and not self.journal.emergency():
             for s, (_, data) in claimed.items():
                 rel = (data["strength"] or {}).get("H1", {}).get("excluding_target_bp")
+                if data["macro"] and self.reviewed_macro.get(s)!=data["macro"]["id"]:
+                    self.review_queue.pending[s]["fundamental"] = clock()
+                for event in data["changes"]:
+                    self.review_queue.pending[s][event] = clock()
+                if started-getattr(self,"last_review",{}).get(s,0)>7200:
+                    self.review_queue.pending[s]["analysis_freshness"] = started
                 triggers[s] = self.review_queue.update(s, data["frames"], rel, clock())
         else:
             self.review_queue = event_clock.Queue()
@@ -240,21 +262,28 @@ class Runtime:
                            missing_h1="H1" not in d["frames"],
                            strength_bp=(d["strength"] or {}).get("H1",{}).get("excluding_target_bp"))
             context["decision_events"] = list(triggers.get(s, ()))
+            context["fundamental_evidence"] = d["fundamental_evidence"]
             if s == ai_symbol and not self.journal.emergency():
                 self.review_queue.take(s)
                 usage_logged=False
                 try:
                     from . import research_link
-                    hints=research_link.context(self,obs.received)
+                    swing=getattr(provider1,"swing_review",False)
+                    hints=None if swing else research_link.context(self,obs.received)
                     if hints:
                         context["portfolio_research"]=hints
-                    analyst=Analyst(provider1,d["evidence"])
+                    evidence=d["evidence"] if swing else {k:v for k,v in d["evidence"].items() if not k.startswith("L1:")}
+                    analyst=Analyst(provider1,evidence)
                     if hints:
                         analyst.portfolio_research=hints
                     out,u=analyst.outlook(obs,settings1)
                     require(u.layer=="L1" and u.operation=="outlook" and u.model==settings1.model,"usage_scope")
                     self.journal.use(u,clock());usage_logged=True;out.validate(obs,clock())
-                    self.journal.decision("L1",asdict(out),clock())
+                    if getattr(analyst,"detail",None):
+                        context["layer_one"]=analyst.detail
+                        if d["macro"]:
+                            self.reviewed_macro[s]=d["macro"]["id"]
+                    self.journal.decision("L1",{**asdict(out),"layer_one":context.get("layer_one")},clock())
                     panel.submit(provider1,"L1",obs,d["evidence"],out.direction)
                     decision=select(obs,out,self.ledger,AISelector(provider2) if provider2 else None,settings2 or ModelSettings("disabled",60),self.journal,clock,exploratory=exploratory,strength=d["strength"],ticks=d["ticks"],research_context=context)
                     decisions.append(decision);continue
@@ -286,6 +315,9 @@ class Runtime:
         except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, IndexError) as exc:
             study = {"error":type(exc).__name__}
         return {"status":"FXIII_READ_ONLY_RESEARCH_CYCLE_COMPLETE","feed":{k:v for k,v in feed.items() if k!="observations"},
+                "fundamental":{"sources":self.macro.health(),"status":self.macro_health,"valid_until":current["valid_until"] if current else None,
+                               "fetch_enabled":public_macro.approved(self.root,"fetch_public_feeds"),
+                               "analysis_enabled":public_macro.approved(self.root,"openai_analysis")},
                 "abstention":study,"tick_volume":stats,
                 "registered_anchor_count":len(registered),"quotes_recorded":quote_count,"research_evaluations":dict(evaluations),
                 "forecast_counts":dict(forecast_counts),"currency":snapshot,

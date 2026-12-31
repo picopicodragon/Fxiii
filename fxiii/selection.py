@@ -253,7 +253,9 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,s
     try:
         obs.validate(now);outlook.validate(obs,now)
         review["outlook"]=asdict(outlook)
-        if outlook.direction=="UNKNOWN" or outlook.regime=="unknown" or outlook.direction=="NEUTRAL" and outlook.regime!="range":
+        layer_one=(research_context or {}).get("layer_one")
+        uncertain=outlook.direction=="UNKNOWN" or outlook.regime=="unknown" or outlook.direction=="NEUTRAL" and outlook.regime!="range"
+        if uncertain and not (exploratory is True and layer_one):
             result["reason"]="outlook_uncertain"
             try:
                 opts,excluded,dirty=candidates_from_ledger(ledger,obs,now)
@@ -274,6 +276,9 @@ def run(obs,outlook,ledger,selector,settings,journal,clock,*,exploratory=False,s
             else:
                 payload={"policy":POLICY_VERSION,"instructions":INSTRUCTIONS,"observation":asdict(obs),"outlook":asdict(outlook),
                          "options":[asdict(o) for o in permitted],"mode":result["mode"],"as_of":now}
+                if layer_one:
+                    payload["layer_one"]=layer_one
+                    payload["instructions"]+=" 材料とテクニカルの対立、反証、時間別見通しを評価。総合方向は参考。欠測を中立とせず、見送りも比較。"
                 if research_context and research_context.get("portfolio_research"):
                     payload["portfolio_research"]=research_context["portfolio_research"]
                 if strength:

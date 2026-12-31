@@ -81,3 +81,6 @@ Windowsの `scripts/inspect-windows.ps1` は候補EAとプロセス、DB件数�
 |rollover_strategy、rrl_research|スプレッド回復と縮小判断。持越しタイムアウトは廃止、RRLはロット単位に切り下げ。実測入力がなければ留保|
 
 保護を持たない旧対照にも研究口座側の損失制約を加える。旧気配列の再現とMT4価格足での研究を区別する。個別の旧情報源・学習器の再構成、時間指定だけの退出、操作による手動決済、実口座の操作は対象外。
+
+## v0.5.21 第1階層
+Fx_II 固定 e1fd145 の news、fundamental、multi_engine、multi_ai、monitor、indicators、quality_phase2、economic_calendar、ai_quality を照合。公式優先、時刻と出所、イベント判定、予測時間、反証と指標変化を採用。4ペア別の一括回答を9通貨の同時評価とペア別再評価に分離。既存の呼出間隔と予算を共用するため、開場前の専用API予約と独自課金は移植しない。既存のMT4読取範囲に限定し、MN1、口座情報・建玉、外部指数や未検証の換算値を補作しない。Dot #1の独立検証・費用・母数への留保を維持。
