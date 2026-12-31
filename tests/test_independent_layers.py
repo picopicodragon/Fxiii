@@ -48,8 +48,10 @@ class IndependentLayers(unittest.TestCase):
             answer["evidence_ids"] = []
             with self.assertRaises(ValueError):
                 l2.validate(answer,inputs)
-            macro = dict(at=NOW-30,valid_until=NOW+5,id="macro:synthetic",
-                         legs={"USD":{"bias":"UP"},"JPY":{"bias":"DOWN"}})
+            from fxiii import fundamentals as f
+            macro = f.pair(dict(version=1,origin=0,at=NOW-30,as_of=NOW-32,valid_until=NOW+5,
+                                id="macro:"+"1"*64,model_id=1,prompt=2,
+                                legs={"USD":f.leg(direction=1),"JPY":f.leg(direction=-1)}),"USDJPY",NOW)
             both = l2.join(obs,macro,q)
             both.validate(obs,NOW)
             self.assertEqual(inputs.quantitative,both.quantitative)

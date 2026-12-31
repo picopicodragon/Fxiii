@@ -175,7 +175,7 @@ class Runtime:
             try:obs.validate(now)
             except ValueError:continue
             if not self.claim_cycle(obs,now):continue
-            d["macro"] = layer_one.pair_context(current,s) if current and current["valid_until"]>now else None
+            d["macro"] = layer_one.pair_context(current,s,obs.received) if current and current["valid_until"]>now else None
             d["changes"] = layer_three.transitions(self.l3_state,s,d["frames"],(obs.bid+obs.ask)/2,d.get("carry"))
             d["fundamental_evidence"] = d["macro"]["id"] if d["macro"] else "unavailable"
             claimed[s] = (obs, d)
@@ -263,7 +263,7 @@ class Runtime:
             context["fundamental_evidence"] = d["fundamental_evidence"]
             macro = d["macro"]
             self.journal.decision("L1",dict(observation_id=obs.id,symbol=s,macro=macro,
-                reason=(" / ".join(c+" "+v["bias"] for c,v in macro["legs"].items())
+                reason=(" / ".join(c+" "+{1:"↑",0:"→",-1:"↓",None:"不明"}[v["direction"]] for c,v in macro["legs"].items())
                         if macro else "ファンダメンタル資料なし"),dispatch=False),now)
             if s == ai_symbol and not self.journal.emergency():
                 try:

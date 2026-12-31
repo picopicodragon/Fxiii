@@ -3,9 +3,9 @@ from dataclasses import dataclass
 from .contracts import require, finite
 from .ai_openai import S, OUTLOOK, object_schema
 from .market_feed import evidence_id
-from . import layer_three
+from . import layer_three, fundamentals as fund
 
-POLICY = "independent-layers-1"
+POLICY = "quantified-fundamentals-1"
 HORIZONS = ("15","60","240","1440","10080")
 NUMBER = {"type":"number","minimum":0,"maximum":1}
 DIRECTION = OUTLOOK["properties"]["direction"]
@@ -16,8 +16,8 @@ ASSESSMENT = object_schema({
     "weight_reason":S,"conflict":S,"lag":S,"counterargument":S,"invalidation":S,
     "risk_flags":{"type":"array","items":S},"exit_plan":S,
     "horizons":object_schema({h:VIEW for h in HORIZONS})})
-INSTRUCTIONS = """第2層だけが統合判断する。第1層の両通貨の背景と第3層の定量状態を独立に読み、
-fundamentalとtechnicalをペア方向で記録。材料なし・両通貨不明はfundamental UNKNOWN。材料方向UNKNOWNは信頼度とmacro_weightを0。
+INSTRUCTIONS = """第2層だけが統合判断する。材料は数値のみ。directionは±1/0、nullは不明。gapsは基軸通貨から決済通貨を引いた値。macro_featuresは共通の減衰後圧力とリスク。推定確率は未較正。第1層の両通貨の背景と第3層の定量状態を独立に読み、
+fundamentalとtechnicalをペア方向で記録。macro_featuresがnull（資料不足・片脚不明・有効期間外）の場合はfundamental UNKNOWN。材料方向UNKNOWNは信頼度とmacro_weightを0。
 片脚欠測、鮮度、矛盾、価格への織り込みと時間差を検討。macro_weightは局面ごとの相対的重視度で勝率ではない。
 H4中心にD1/W1と短期足を照合。horizonsは分単位、UNKNOWNの信頼度は0。出来高は更新回数。
 強弱は対象除外を優先。同源情報を重複加点しない。全signalsをresearchとoption_idで照合し、
@@ -49,6 +49,7 @@ class Inputs:
                 and now<self.valid_until<=obs.origin+120,"invalid_quantitative_input")
         if self.fundamental:
             m = self.fundamental
+            fund.validate(m,obs.symbol,obs.received)
             require(set(m["legs"])=={obs.symbol[:3],obs.symbol[3:]} and
                     m["at"]<=obs.received and self.valid_until<=m["valid_until"]<=m["at"]+7200,
                     "invalid_fundamental_input")
@@ -58,6 +59,7 @@ class Inputs:
                     received=obs.received,bid=obs.bid,ask=obs.ask),as_of=now,mode=mode,
                     valid_until=self.valid_until,events=events,instructions=INSTRUCTIONS,
                     layer_one=self.fundamental,layer_three=self.quantitative,
+                    macro_features=fund.evaluate(self.fundamental,obs.symbol,obs.received),
                     **layer_three.strategies(options))
 
 
@@ -80,7 +82,8 @@ def validate(raw,inputs):
                 and (v["direction"]!="UNKNOWN" or v["confidence"]==0),"invalid_view")
     weight = a["macro_weight"]
     require(finite(weight) and 0<=weight<=1,"weight")
-    if not inputs.fundamental or all(x["bias"]=="UNKNOWN" for x in inputs.fundamental["legs"].values()):
+    facts=inputs.quantitative["facts"]
+    if fund.evaluate(inputs.fundamental,facts["symbol"],facts["at"]) is None:
         require(a["fundamental"]["direction"]=="UNKNOWN" and weight==0,"fabricated_macro")
     if a["fundamental"]["direction"]=="UNKNOWN":
         require(weight==0,"unknown_macro_weight")

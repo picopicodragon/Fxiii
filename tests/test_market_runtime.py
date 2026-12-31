@@ -34,9 +34,9 @@ def integrated(payload):
     if macro:
         ids.append(macro["id"])
     assessment = dict(regime="unknown",**missing,
-                      fundamental=dict(direction="BUY",confidence=.6) if macro else missing,
+                      fundamental=dict(direction="BUY",confidence=.6) if payload["macro_features"] else missing,
                       technical=dict(direction="SELL",confidence=.7),
-                      macro_weight=.4 if macro else 0,weight_reason="test",
+                      macro_weight=.4 if payload["macro_features"] else 0,weight_reason="test",
                       conflict="disagree" if macro else "missing",lag="test",
                       risk_flags=[],counterargument="test",invalidation="test",exit_plan="test",
                       horizons={h:missing for h in HORIZONS})

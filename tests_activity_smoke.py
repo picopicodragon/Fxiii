@@ -81,6 +81,22 @@ def scenario(rising, paired=False):
             coverage = result["phases"]["validation"]["coverage"]
             assert coverage["observations"]>0
             assert coverage["mode"]==("paired_inputs" if paired else "quant_only"),coverage
+            if rising and not paired:
+                from fxiii import macro_lab as lab
+                with patch.object(lab,"ProcessPoolExecutor",ThreadPoolExecutor):
+                    for mode in ("stress","diagnostic","grid"):
+                        key=lab.run(home,"p","q","n",2,1,mode,0,1,1)
+                        report=study.book.read(home/"macro-experiments"/mode/key/"report.json")
+                        assert not report["experiment"]["promotable"]
+                        rows=report["phases"]["validation"]
+                        assert len(rows)==len(report["experiment"]["names"])*len(report["experiment"]["policies"])
+                        assert all(r["episodes"]==1 for r in rows)
+                        if mode=="stress":
+                            assert all(r["delta"]==0 for r in rows if r["scenario"]=="stale")
+                tape["bc"][dates==at+14340]+=1
+                assert lab.future_direction(tape,at,at+14400)==1
+                assert lab.future_direction(tape,at,at+14399) is None
+                assert lab.future_direction(tape[dates!=at],at,at+14400) is None
             if not paired:
                 assert full["stats"]==result["phases"]["validation"]["books"]["quant_only"]["stats"]
             if rising:

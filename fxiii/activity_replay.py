@@ -2,7 +2,7 @@
 from copy import copy
 
 from . import activity_policy as policy, episode_replay as prev, episode_policy as old
-from . import event_paths, mt4_bars as mt, macro_replay
+from . import event_paths, mt4_bars as mt, macro_replay, fundamentals as fund
 
 
 def align(bars,quotes):
@@ -155,7 +155,19 @@ def reason(a,menu):
             a.evidence.route.symbol if a.evidence else None,rows)
 
 
-def play(steps,rule,cfg,legacy,detail=False,branch=None):
+def attach(x,record,at):
+    symbol=x.ev.route.symbol
+    if "pairs" in record:
+        m=record["pairs"].get(symbol)
+    elif "version" in record:
+        m=fund.pair(record,symbol,at)
+    else:
+        return x._replace(macro=macro_replay.contrast(record,symbol,at))
+    view=fund.evaluate(m,symbol,at,offline=True)
+    return x._replace(macro=view["pressure"],macro_risk=view["risk"]) if view else x
+
+
+def play(steps,rule,cfg,legacy,detail=False,branch=None,trace=None):
     if branch is None:
         b = Book(cfg)
         start,signature = 0,None
@@ -173,7 +185,7 @@ def play(steps,rule,cfg,legacy,detail=False,branch=None):
         else:
             record = menus.get("macro") if rule.macro_weight else None
             if record:
-                menu = [x._replace(macro=macro_replay.contrast(record,x.ev.route.symbol,at)) for x in menu]
+                menu = [attach(x,record,at) for x in menu]
             if rule.name=="full":
                 b.counts["pair_observations"] += len(menu)
                 b.counts["paired_macro"] += sum(x.macro is not None for x in menu)
@@ -198,6 +210,9 @@ def play(steps,rule,cfg,legacy,detail=False,branch=None):
                     shadow.execute(at,old.Action("hold"),paths,rule)
                     other = None if shadow.censor else play(steps,rule,cfg,legacy,branch=(i+1,shadow,signature))["net"]
                     forks.append((at,a.kind if a.kind!="hold" else a.style,p.symbol,other))
+        if trace is not None:
+            route=a.evidence.route if a.evidence else None
+            trace.append((a.kind,route.symbol if route else None,route.side if route else None,a.fraction,a.style))
         b.execute(at,a,paths,rule)
         if b.censor:
             break

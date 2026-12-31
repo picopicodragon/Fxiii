@@ -59,6 +59,7 @@ class Candidate(NamedTuple):
     phase: str
     source: object
     macro: float | None = None
+    macro_risk: float | None = None
 
 
 def candidates(menu,ctx,model,mask):
@@ -133,6 +134,8 @@ def rank(x,rule):
     cost = x.cost+rule.uncertainty*diff
     if c.hour//4 in (0,5) and rule.name!="no_boundary":
         cost += .12
+    if x.macro_risk is not None:
+        cost += rule.macro_weight*x.macro_risk*.35
     side = 1 if edge>=0 else -1
     if rule.name=="no_direction":
         side = x.ev.route.side
@@ -144,6 +147,20 @@ def rank(x,rule):
 
 
 def review(at,menu,b,rule,terminal):
+    decision = decide(at,menu,b,rule,terminal)
+    if not decision.evidence or not rule.macro_weight:
+        return decision
+    symbol = decision.evidence.route.symbol
+    risk = next((x.macro_risk for x in menu if x.ev.route.symbol==symbol),None)
+    if risk is not None:
+        if decision.kind in ("open","rotate","flip","add") and rule.name!="no_size":
+            return replace(decision,fraction=decision.fraction*(1-risk*rule.macro_weight))
+        if decision.kind=="hold" and b.position and risk>=.8 and rule.name!="no_exit":
+            return replace(decision,style="protect",reason="event_risk")
+    return decision
+
+
+def decide(at,menu,b,rule,terminal):
     pos = b.position
     if terminal:
         return Action("exit" if pos else "pass",reason="thesis_end")
