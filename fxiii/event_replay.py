@@ -48,7 +48,7 @@ def alternatives(tape,ctx,stats,at,server,rows,j,atr,released):
     return items
 
 
-def observe(tape,ctx,stats,state,cfg,start,stop,emit,log):
+def observe(tape,ctx,stats,state,cfg,start,stop,emit,record):
     # Rolling TR uses only minutes ending no later than the decision.
     left = bisect_left(tape.times,mt.utc_time(start)-60)
     right = bisect_left(tape.times,mt.utc_time(stop)-60)
@@ -101,7 +101,7 @@ def observe(tape,ctx,stats,state,cfg,start,stop,emit,log):
                 del pending[expired]
             opts = alternatives(tape,ctx,stats,at,server,rows,j,atr,released)
             fill = tape.rows[j][1] if j is not None else None
-            log((at,price,10000*log(price/tape.rows[i-59][1]),jump,boundary,fill,opts))
+            record((at,price,10000*log(price/tape.rows[i-59][1]),jump,boundary,fill,opts))
             stats.values["clock"]["rows"] += 1
 
 
@@ -124,12 +124,12 @@ def replay(source, stage, phase, symbol, cfg):
         tape.holes = sorted(tape.gaps)
         def emit(r):
             prev.write(events,r)
-        def log(r):
+        def record(r):
             prev.write(out,r)
         for month in months:
             start,stop = mt.period_range(month)
             ctx = rules.Context(db,start,min(finish,stop+5*mt.DAY))
-            observe(tape,ctx,stats,state,cfg,start,stop,emit,log)
+            observe(tape,ctx,stats,state,cfg,start,stop,emit,record)
             while event and mt.broker_time(event[1]) < stop:
                 paths.recover(tape,ctx,stats,event,emit)
                 event = next(old,None)

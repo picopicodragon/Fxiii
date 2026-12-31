@@ -107,6 +107,7 @@ class EventTests(unittest.TestCase):
             logs = []
             replay.observe(tape,ctx,stats,{},cfg,start,start+4*3600,lambda x:None,logs.append)
             self.assertTrue(logs)
+            self.assertTrue(all(row[2] == 0. for row in logs))
             self.assertGreater(stats.values["trial/M5/drive"]["origins"],0)
             ctx.release()
             folder = Path(tmp)
