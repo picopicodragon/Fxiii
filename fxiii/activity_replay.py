@@ -124,7 +124,17 @@ def decode(record,cfg,tape,signals,model):
     steps = []
     for at,terminal,routes,paths in record:
         server = mt.broker_time(at)
-        ctx = {s:signals.get((s,server//3600*3600)) for s,*_ in routes}
+        ctx = {}
+        for s,*_ in routes:
+            c = signals.get((s,server//3600*3600))
+            if c is None:
+                continue
+            rows = tape[s]
+            j = int(rows["t"].searchsorted(at-60))
+            if j<len(rows) and rows[j]["t"]==at-60:
+                q = rows[j]
+                bid,ask = float(q["bc"]),float(q["ac"])
+                ctx[s] = c._replace(spread=10000*(ask-bid)/bid)
         menu = [old.outlook(old.Route(*r[:-1],old.View(*r[-1])),cfg["fee"]) for r in routes]
         menus = {mask:policy.candidates(menu,ctx,model,mask) for mask in policy.inputs.MASKS}
         menus["legacy"] = menu
@@ -159,7 +169,7 @@ def play(steps,rule,cfg,legacy,detail=False,branch=None):
             check,signature = old.trigger(at,menu,signature,b)
             a = old.review(at,menu,b,old.Rule("full"),legacy,terminal) if check or terminal else old.Action("hold")
         else:
-            new = tuple((x.ev.route.symbol,x.state,x.phase,x.failure,x.direction>0) for x in menu)
+            new = tuple((x.ev.route.symbol,x.state,x.phase,x.failure and rule.name!="no_order",x.direction>0) for x in menu)
             event = not signature or new!=signature or b.waiting or b.stopped
             check = (event and rule.name!="clock") or at%3600==0
             signature = new

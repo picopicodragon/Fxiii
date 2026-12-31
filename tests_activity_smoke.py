@@ -34,7 +34,7 @@ def smoke():
     phases = study.prior.PHASES
     cfg = dict(version=study.VERSION,initial=1000000.,fee=2.1,switch=.2,friction=.2,
                months={p:["202401"] for p in phases},symbols={p:["USDJPY"] for p in phases},
-               rules=[asdict(r) for r in study.pol.designs(2)],tape="q",embargo=1,**study.lab.SAFE)
+               rules=[asdict(r) for r in study.pol.designs(2)],parent="p",tape="q",embargo=1,**study.lab.SAFE)
     with TemporaryDirectory() as tmp:
         home = Path(tmp)
         root = home/"episodes"/"p"/"result"

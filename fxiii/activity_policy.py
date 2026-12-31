@@ -145,7 +145,11 @@ def review(at,menu,b,rule,terminal):
     if not pos and b.stopped:
         stopped,price,side = b.stopped
         parent = next((x for x in menu if x.ev.route.symbol==stopped),None)
-        if not parent or (parent.ev.route.view.mark-price)*side<=0:
+        if not parent:
+            return Action("wait",reason="recover")
+        mark = parent.ev.route.view.mark
+        liquidation = mark if side>0 else mark*(1+parent.spread/10000)
+        if (liquidation-price)*side<=0:
             return Action("wait",reason="recover")
         if rule.name=="no_recovery" or (inputs.MASKS[rule.mask][2] and parent.support*side<=0):
             return Action("pass",reason="thesis_failed")
@@ -182,7 +186,7 @@ def review(at,menu,b,rule,terminal):
             and score-carry>hurdle and (not inputs.MASKS[rule.mask][2] or
             ((x.support-h.support)*e.route.side>0 and x.support*e.route.side>0))):
         return Action("rotate",e,x.state,score,rule.size,style,"peer_change")
-    if not aligned and keep>rule.threshold and (h.failure or h.state=="reverse"):
+    if not aligned and keep>rule.threshold and ((h.failure and rule.name!="no_order") or h.state=="reverse"):
         if s==pos.symbol and keep-carry>hurdle:
             return Action("flip",held,h.state,keep,rule.size,"turn","reverse")
         return Action("exit",held,h.state,keep,reason="refuted")
