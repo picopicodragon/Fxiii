@@ -2,7 +2,7 @@
 from copy import copy
 
 from . import activity_policy as policy, episode_replay as prev, episode_policy as old
-from . import event_paths, mt4_bars as mt
+from . import event_paths, mt4_bars as mt, macro_replay
 
 
 def align(bars,quotes):
@@ -120,7 +120,7 @@ class Book(prev.Book):
         return replica
 
 
-def decode(record,cfg,tape,signals,model):
+def decode(record,cfg,tape,signals,model,timeline=None):
     steps = []
     for at,terminal,routes,paths in record:
         server = mt.broker_time(at)
@@ -138,6 +138,7 @@ def decode(record,cfg,tape,signals,model):
         menu = [old.outlook(old.Route(*r[:-1],old.View(*r[-1])),cfg["fee"]) for r in routes]
         menus = {mask:policy.candidates(menu,ctx,model,mask) for mask in policy.inputs.MASKS}
         menus["legacy"] = menu
+        menus["macro"] = timeline.at(at) if timeline is not None else None
         actual = {s:align(bars,tape[s]) for s,bars in paths.items()}
         steps.append((at,terminal,menus,actual))
     return steps
@@ -162,6 +163,7 @@ def play(steps,rule,cfg,legacy,detail=False,branch=None):
         start,b,signature = branch
     legacy_mode = rule.name=="legacy"
     forks = []
+    sources = []
     for i in range(start,len(steps)):
         at,terminal,menus,paths = steps[i]
         menu = menus["legacy" if legacy_mode else rule.mask]
@@ -169,7 +171,14 @@ def play(steps,rule,cfg,legacy,detail=False,branch=None):
             check,signature = old.trigger(at,menu,signature,b)
             a = old.review(at,menu,b,old.Rule("full"),legacy,terminal) if check or terminal else old.Action("hold")
         else:
-            new = tuple((x.ev.route.symbol,x.state,x.phase,x.failure and rule.name!="no_order",x.direction>0) for x in menu)
+            record = menus.get("macro") if rule.macro_weight else None
+            if record:
+                menu = [x._replace(macro=macro_replay.contrast(record,x.ev.route.symbol,at)) for x in menu]
+            if rule.name=="full":
+                b.counts["pair_observations"] += len(menu)
+                b.counts["paired_macro"] += sum(x.macro is not None for x in menu)
+            macro_id = record["id"] if record and any(x.macro is not None for x in menu) else None
+            new = (macro_id,tuple((x.ev.route.symbol,x.state,x.phase,x.failure and rule.name!="no_order",x.direction>0) for x in menu))
             event = not signature or new!=signature or b.waiting or b.stopped
             check = (event and rule.name!="clock") or at%3600==0
             signature = new
@@ -181,6 +190,8 @@ def play(steps,rule,cfg,legacy,detail=False,branch=None):
                 b.counts["skip_"+a.reason] += 1
             if detail:
                 b.actions.append((at,*reason(a,menu)))
+                if not legacy_mode and macro_id:
+                    sources.append((at,macro_id,[(x.ev.route.symbol,x.macro) for x in menu]))
                 p = b.position
                 if p and not terminal and (a.kind!="hold" or (a.style and a.style!=p.style)):
                     shadow = b.fork()
@@ -197,7 +208,7 @@ def play(steps,rule,cfg,legacy,detail=False,branch=None):
     return dict(net=None if b.censor else b.net,partial=b.net,fees=b.fees+b.spread,
                 spread=b.spread,friction=b.fees,exposure=b.exposure,dd=b.dd,floor=b.floor,
                 peak=b.peak,loss=b.loss,entries=b.entries,counts=b.counts,exits=b.exits,
-                censor=b.censor,actions=b.actions,fills=b.fills if detail else [],forks=forks)
+                censor=b.censor,actions=b.actions,macro_sources=sources,fills=b.fills if detail else [],forks=forks)
 
 
 def aftermath(steps,result):

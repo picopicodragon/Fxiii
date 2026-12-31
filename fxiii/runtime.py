@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 import statistics
 import time
-from .contracts import Observation, ModelSettings, Usage, require, finite
+from .contracts import Observation, require, finite
 from .journal import Journal,canonical
 from . import panel, timesfm, currency, abstention, tick_volume, event_clock
 from .research import ResearchLedger
@@ -17,8 +17,7 @@ from .derived.registry import placement
 from .derived import volume, relative
 from .market_feed import collect,default_root,expected_session
 from .selection import run as select, AISelector, candidates_from_ledger
-from .ai_openai import Analyst
-from . import layer_one, public_macro
+from . import layer_one, layer_two, layer_three, public_macro
 
 # Fixed diversified starting anchors, not a ranking and no activation of any trade.
 # Only a bounded subset is registered in the new prospective ledger.
@@ -50,7 +49,7 @@ class Runtime:
         self.review_queue = event_clock.Queue()
         self.macro = public_macro.Archive(self.root)
         self.macro_health = "unavailable"
-        self.l1_state = {}
+        self.l3_state = {}
         self.reviewed_macro = {}
         self.ledger=ResearchLedger(self.root/"mesh.sqlite3")
         self.journal=Journal(self.root/"journal.sqlite3")
@@ -140,7 +139,7 @@ class Runtime:
             self.ledger.settle(r["symbol"],r["side"],r["at"],r["horizon"],qs,ctx,now,long=long)
             count+=1
         return count
-    def cycle(self,bridge,spread_cap,*,clock=time.time,provider1=None,provider2=None,settings1=None,settings2=None,exploratory=False,cloud_provider=None,idle_reason=None):
+    def cycle(self,bridge,spread_cap,*,clock=time.time,provider2=None,settings2=None,exploratory=False,cloud_provider=None,idle_reason=None):
         require(finite(spread_cap) and 0<spread_cap<=10,"invalid_research_spread")
         started=clock()
         key,quotes,snapshot = currency.observe(bridge,self.root/"currency.sqlite3",clock)
@@ -158,6 +157,7 @@ class Runtime:
         if feed["expected_session"]=="open":
             for d in feed["observations"].values():quote_count+=self.ingest_quote(d)
             timesfm.schedule(cloud_provider, peers)
+        market_peers=peers
         peers={s:{f:{**r,"bars":r["bars"][-30:]} for f,r in series.items()
                   if f=="M15" or (not quotes and f=="H1")} for s,series in peers.items()}
         settled=self.settle(clock())
@@ -176,10 +176,8 @@ class Runtime:
             except ValueError:continue
             if not self.claim_cycle(obs,now):continue
             d["macro"] = layer_one.pair_context(current,s) if current and current["valid_until"]>now else None
-            d["changes"] = layer_one.transitions(self.l1_state,s,d["frames"],(obs.bid+obs.ask)/2,
-                                                d.get("carry"),d["macro"])
-            layer_one.pair_evidence(d,d["changes"])
-            obs=Observation(**d["observation"])
+            d["changes"] = layer_three.transitions(self.l3_state,s,d["frames"],(obs.bid+obs.ask)/2,d.get("carry"))
+            d["fundamental_evidence"] = d["macro"]["id"] if d["macro"] else "unavailable"
             claimed[s] = (obs, d)
             strength = next((r["facts"]["currency_strength"] for r in d["evidence"].values()
                              if "currency_strength" in r["facts"]),None)
@@ -235,7 +233,7 @@ class Runtime:
                 triggers[s] = self.review_queue.update(s, data["frames"], rel, clock())
         else:
             self.review_queue = event_clock.Queue()
-        if provider1 and settings1 and settings1.enabled and feed["expected_session"] == "open" and not self.journal.emergency():
+        if provider2 and settings2 and settings2.enabled and feed["expected_session"] == "open" and not self.journal.emergency():
             available = sorted(s for s, (obs, data) in claimed.items()
                                if data["frames"] and 0 <= clock() - obs.origin <= 60)
             with self.ledger.db() as db:
@@ -246,12 +244,12 @@ class Runtime:
                 self.review_queue.pending[s]["mesh"] = started
                 triggers[s] = tuple(sorted(self.review_queue.pending[s]))
             symbols = [s for s in available if triggers.get(s) and
-                       (s in active or started >= getattr(provider1, "prefer_signals_until", 0)
+                       (s in active or started >= getattr(provider2, "prefer_signals_until", 0)
                         or any(k not in ("M5", "M15") for k in triggers[s]))]
             if symbols:
                 if not hasattr(self,"last_review"):
                     self.last_review={}
-                ai_symbol=min(symbols,key=lambda s:self.review_queue.priority(s, self.last_review))
+                ai_symbol=min(symbols,key=lambda s:(s not in active,self.review_queue.priority(s, self.last_review)))
                 self.last_review[ai_symbol]=started
         # Write the scheduled decision last so the dashboard shows the model's actual review.
         for s in sorted(claimed, key=lambda symbol: symbol == ai_symbol):
@@ -263,42 +261,36 @@ class Runtime:
                            strength_bp=(d["strength"] or {}).get("H1",{}).get("excluding_target_bp"))
             context["decision_events"] = list(triggers.get(s, ()))
             context["fundamental_evidence"] = d["fundamental_evidence"]
+            macro = d["macro"]
+            self.journal.decision("L1",dict(observation_id=obs.id,symbol=s,macro=macro,
+                reason=(" / ".join(c+" "+v["bias"] for c,v in macro["legs"].items())
+                        if macro else "ファンダメンタル資料なし"),dispatch=False),now)
             if s == ai_symbol and not self.journal.emergency():
-                self.review_queue.take(s)
-                usage_logged=False
                 try:
-                    from . import research_link
-                    swing=getattr(provider1,"swing_review",False)
-                    hints=None if swing else research_link.context(self,obs.received)
-                    if hints:
-                        context["portfolio_research"]=hints
-                    evidence=d["evidence"] if swing else {k:v for k,v in d["evidence"].items() if not k.startswith("L1:")}
-                    analyst=Analyst(provider1,evidence)
-                    if hints:
-                        analyst.portfolio_research=hints
-                    out,u=analyst.outlook(obs,settings1)
-                    require(u.layer=="L1" and u.operation=="outlook" and u.model==settings1.model,"usage_scope")
-                    self.journal.use(u,clock());usage_logged=True;out.validate(obs,clock())
-                    if getattr(analyst,"detail",None):
-                        context["layer_one"]=analyst.detail
-                        if d["macro"]:
-                            self.reviewed_macro[s]=d["macro"]["id"]
-                    self.journal.decision("L1",{**asdict(out),"layer_one":context.get("layer_one")},clock())
-                    panel.submit(provider1,"L1",obs,d["evidence"],out.direction)
-                    decision=select(obs,out,self.ledger,AISelector(provider2) if provider2 else None,settings2 or ModelSettings("disabled",60),self.journal,clock,exploratory=exploratory,strength=d["strength"],ticks=d["ticks"],research_context=context)
-                    decisions.append(decision);continue
-                except Exception as exc:
-                    # No mechanical substitute for unavailable L1.
-                    if not usage_logged:self.journal.use(Usage("L1","outlook",settings1.model,None,None,None,"failed_or_unknown"),clock())
-                    self.journal.decision("L1",{"observation_id":obs.id,"symbol":s,"reason":"fail_closed:"+type(exc).__name__,"dispatch":False},clock())
-                    reason="layer1_failed_or_stale"
+                    forecasts=layer_three.predictions(self.root,s,obs.received)
+                    quant=layer_three.market(obs,d["frames"],market_peers,d["strength"],d["ticks"],d.get("carry"),forecasts)
+                    inputs=layer_two.join(obs,macro,quant)
+                    inputs.validate(obs,clock())
+                    self.journal.decision("L3",dict(observation_id=obs.id,**quant),clock())
+                    trend=quant["facts"]["frames"].get("H4",{}).get("return_bp")
+                    benchmark="UNKNOWN" if trend is None else "BUY" if trend>0 else "SELL" if trend<0 else "NEUTRAL"
+                    panel.submit(provider2,"L3",obs,d["evidence"],benchmark)
+                    decision=select(obs,inputs,self.ledger,AISelector(provider2),settings2,self.journal,clock,
+                                    exploratory=exploratory,research_context=context)
+                    if "decided_at" in decision:
+                        self.review_queue.take(s)
+                        if macro:
+                            self.reviewed_macro[s]=macro["id"]
+                    decisions.append(decision)
+                    continue
+                except (ValueError,KeyError,TypeError,OverflowError,sqlite3.Error):
+                    reason="layer_input_invalid"
             else:
-                reason = idle_reason or ("layer1_not_scheduled" if provider1 else "layer1_ai_disabled")
-                if provider1 and self.journal.emergency():
+                reason = idle_reason or ("layer2_not_scheduled" if provider2 else "layer2_ai_disabled")
+                if self.journal.emergency():
                     reason = "emergency_stop"
                 elif feed["expected_session"]!="open":
                     reason = "market_closed"
-                self.journal.decision("L1",{"observation_id":obs.id,"symbol":s,"reason":reason,"dispatch":False},clock())
             try:options,exclusions,dirty=candidates_from_ledger(self.ledger,obs,clock())
             except (ValueError,TypeError,KeyError):options,exclusions,dirty=[],[{"reason":"candidate_evidence_unavailable"}],None
             review={"observation_id":obs.id,"symbol":s,"options":[asdict(x) for x in options],"exclusions":exclusions,"dirty_days":dirty,"outlook":None}

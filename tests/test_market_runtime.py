@@ -26,6 +26,25 @@ def fixture(root,server="RakutenSecurities-Demo"):
         for i in range(40):
             c=149+i*.01;records.append("|".join(map(str,[close-(40-i)*sec,c,c+.005,c-.005,c,100+i])))
         write(root/("bars_"+suffix+".csv"),"\n".join(records))
+def integrated(payload):
+    from fxiii.layer_two import HORIZONS
+    missing = dict(direction="UNKNOWN",confidence=0)
+    macro = payload["layer_one"]
+    ids = [payload["layer_three"]["id"]]
+    if macro:
+        ids.append(macro["id"])
+    assessment = dict(regime="unknown",**missing,
+                      fundamental=dict(direction="BUY",confidence=.6) if macro else missing,
+                      technical=dict(direction="SELL",confidence=.7),
+                      macro_weight=.4 if macro else 0,weight_reason="test",
+                      conflict="disagree" if macro else "missing",lag="test",
+                      risk_flags=[],counterargument="test",invalidation="test",exit_plan="test",
+                      horizons={h:missing for h in HORIZONS})
+    return dict(observation_id=payload["observation"]["id"],option_id=None,reason="outlook_uncertain",
+                assessment=assessment,evidence_ids=ids,
+                comparisons=[dict(option_id=x["option_id"],reason="test") for x in payload["signals"]])
+
+
 def hashes(root):return {p.name:sha256(p.read_bytes()).hexdigest() for p in root.iterdir() if p.is_file()}
 
 class MarketTests(unittest.TestCase):
@@ -110,9 +129,10 @@ class MarketTests(unittest.TestCase):
                             data=["market observations","derived evidence","strategy options","validation metrics"])
             (root / "communication-consent.local.json").write_text(json.dumps(approval))
             def mock(body, key):
-                obs = json.loads(body["input"][1]["content"])["observation"]
-                reply = dict(observation_id=obs["id"], regime="unknown", direction="UNKNOWN",
-                             confidence=0, valid_until=NOW+120, evidence_ids=obs["evidence_ids"], reason="test")
+                payload = json.loads(body["input"][1]["content"])
+                self.assertIsNone(payload["layer_one"])
+                self.assertEqual(body["text"]["format"]["name"],"contextual_selection")
+                reply = integrated(payload)
                 return dict(status="completed", usage=dict(input_tokens=100,output_tokens=40),
                             output=[dict(type="message",content=[dict(type="output_text",text=json.dumps(reply))])])
             provider.transport = mock
@@ -153,7 +173,14 @@ class MarketTests(unittest.TestCase):
             self.assertEqual(sum(a["research_evaluations"].values()),14,a)
             self.assertEqual(a["selection_count"],0)
             self.assertFalse(a["execution"])
-            self.assertEqual(rt.journal.view()["latest_l2"]["payload"]["reason"],"layer1_ai_disabled")
+            self.assertEqual(rt.journal.view()["latest_l2"]["payload"]["reason"],"emergency_stop")
+            idle=Runtime(Path(d)/"synthetic_idle")
+            with idle.journal.connect() as db:
+                db.execute("UPDATE control SET value='0' WHERE name='emergency'")
+            idle.cycle(root,2.5,clock=lambda:NOW)
+            self.assertEqual(idle.journal.view()["latest_l2"]["payload"]["reason"],"layer2_ai_disabled")
+            self.assertFalse(idle.journal.view()["latest_l2"]["payload"]["dispatch"])
+            self.assertEqual(idle.journal.view()["usage"],[])
             self.assertEqual(before,hashes(root))
             self.assertEqual(rt.cycle(root,2.5,clock=lambda:NOW)["quotes_recorded"],0)
             rt.cycle(Path(d)/"does-not-exist",2.5,clock=lambda:NOW)

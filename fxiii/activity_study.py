@@ -14,10 +14,12 @@ from . import linked_study as prior, codex_research as book, hypothesis_lab as l
 from . import dynamic_l2 as d, opportunity_replay as op, episode_review as analysis
 from . import mt4_bars as mt
 
-VERSION = "activity-1"
+from . import macro_replay
+
+VERSION = "activity-2"
 
 
-def plan(home,base,digest,note,rounds):
+def plan(home,base,digest,note,rounds,macro_archive=None):
     folder = home/"episodes"/lab.key(base)
     manifest = home/"activity-quotes"/(lab.key(digest)+".json")
     op.verify(folder/"plan.json",base)
@@ -46,6 +48,7 @@ def plan(home,base,digest,note,rounds):
     code = {f.name:d.digest_file(f) for f in sorted(Path(__file__).parent.glob("*.py"))}
     fields = {k:src[k] for k in ("dataset","volume","months","symbols","initial","fee","switch","embargo")}
     return dict(**fields,parent=base,summary=d.digest_file(summary),note=note,tape=digest,
+                macro_snapshot=macro_replay.freeze(home,macro_archive),
                 rounds=rounds,version=VERSION,primary="full",friction=.2,code=code,
                 rules=[asdict(r) for r in pol.designs(rounds)],**lab.SAFE)
 
@@ -89,6 +92,7 @@ def score(home,work,stage,phase,k,cfg,model,legacy,files):
     root = home/"episodes"/cfg["parent"]/"result"
     folder = stage/phase
     tape = {s:np.load(work/(s+".npy"),mmap_mode="r") for s in cfg["symbols"][phase]}
+    timeline = macro_replay.load(home,cfg["macro_snapshot"])
     signals = Features({s:np.load(work/(s+".ctx.npy"),mmap_mode="r") for s in tape})
     rules = [pol.Rule(**r) for r in cfg["rules"] if r["name"]!="legacy_fixed"]
     paths = f"{phase}/{k}.paths.gz"
@@ -100,7 +104,7 @@ def score(home,work,stage,phase,k,cfg,model,legacy,files):
         for (meta,raw),(labels,control) in inputs:
             if meta["start"]!=labels["start"]:
                 raise ValueError("clock")
-            steps = replay.decode(raw,cfg,tape,signals,model)
+            steps = replay.decode(raw,cfg,tape,signals,model,timeline)
             initial = steps[0][2]["full"]
             meta["prior_regime"] = meta["regime"]
             meta["regime"] = Counter(x.state for x in initial).most_common(1)[0][0] if initial else "missing"
@@ -142,6 +146,12 @@ def summarize(folder,cfg):
         if not rows or len({m["start"] for m,b in rows})!=len(rows) or any(set(b)!=set(names) for m,b in rows):
             raise ValueError("balance")
         phases[phase] = dict(episodes=len(rows),books=old.summarize(rows,names),changes=extra(rows))
+        if cfg.get("version")==VERSION:
+            counts = phases[phase]["books"]["full"]["counts"]
+            n,total = counts.get("paired_macro",0),counts.get("pair_observations",0)
+            phases[phase]["coverage"] = dict(observations=total,with_macro=n,
+                mode="no_observations" if not total else "quant_only" if not n else
+                     "partial_macro" if n<total else "paired_inputs")
         if phase=="tuning":
             tuning = rows
         if phase=="validation":
@@ -150,8 +160,8 @@ def summarize(folder,cfg):
     return phases,study
 
 
-def run(home,base,digest,note,rounds,workers):
-    cfg = plan(home,base,digest,note,rounds)
+def run(home,base,digest,note,rounds,workers,macro_archive=None):
+    cfg = plan(home,base,digest,note,rounds,macro_archive)
     raw = d.encode(cfg)
     key = sha256(raw).hexdigest()
     root = home/"activity"/key
@@ -196,7 +206,8 @@ def review(home,key):
     dest = root/"result"
     result = book.read(dest/"summary.json")
     files = {f"{p}/{k}.books.gz" for p in prior.PHASES for k in range(parent.SHARDS)}
-    if (cfg["version"]!=VERSION or result["plan"]!=key or set(result["files"])!=files
+    macro_replay.load(home,cfg.get("macro_snapshot"))
+    if (cfg["version"] not in (VERSION,"activity-1") or result["plan"]!=key or set(result["files"])!=files
             or any(item[k] is not False for item in (cfg,result) for k in lab.SAFE)):
         raise ValueError("manifest")
     for name,code in result["files"].items():
@@ -213,9 +224,10 @@ if __name__=="__main__":
     cli.add_argument("parent")
     cli.add_argument("quotes")
     cli.add_argument("note")
+    cli.add_argument("--macro-archive",type=Path)
     cli.add_argument("--rounds",type=int,default=36)
     cli.add_argument("--workers",type=int,default=4,choices=range(1,11))
     a = cli.parse_args()
-    ident = run(d.c.HOME,a.parent,a.quotes,a.note,a.rounds,a.workers)
+    ident = run(d.c.HOME,a.parent,a.quotes,a.note,a.rounds,a.workers,a.macro_archive)
     review(d.c.HOME,ident)
     print("verified",ident,flush=True)
