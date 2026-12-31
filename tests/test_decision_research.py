@@ -1,0 +1,120 @@
+"""Synthetic evidence and offline regression only."""
+from unittest import TestCase
+from unittest.mock import patch
+from fxiii import decision_research as research, exit_book, hypothesis_lab as lab
+from fxiii import dynamic_l2 as d, codex_research as book, opportunity_replay as op
+import test_opportunity_replay as discovery
+import test_hypothesis_lab as notebook
+from test_dynamic_l2 import frame, hour
+
+
+def spread(key, label, *args):
+    return [frame(hour(label, 48+24*i)) for i in range(8)]
+
+
+class DecisionTests(TestCase):
+    setUp = discovery.DiscoveryTests.setUp
+    run_stage = discovery.DiscoveryTests.run_stage
+
+    def test_comparisons_and_account_use_frozen_protocol(self):
+        with patch.object(d.mt, "month_frames", side_effect=spread):
+            path = self.run_stage(decision=dict(primary="edge", days=3))
+        report = book.dynamic_review(path)
+        v = report["summary"]["phases"]["validation"]
+        self.assertEqual(v["decision"]["primary"], "edge")
+        self.assertEqual(v["decision"]["observations"], 8)
+        for name in ("blind", "single", "prior", "edge", "paired", "recent", "runner"):
+            self.assertEqual(v["methods"][name]["closed"], 8)
+            if name != "blind":
+                self.assertEqual(v["decision"]["vs_blind"][name]["n"], 8)
+        self.assertEqual(v["selection"]["selected"]["closed"], 8)
+        trace = list(op.records(path/"decisions.jsonl.gz"))
+        for row in trace:
+            choices = row["choices"]
+            self.assertIn("edge", choices)
+            self.assertNotEqual(choices["edge"], choices["runner"])
+        actual = [row["choice"] for row in op.records(path.parent/"account/orders.gz") if row["choice"]]
+        self.assertEqual(actual, [r["choices"]["edge"] for r in trace if r["phase"]=="validation"])
+        self.assertIn("decision", lab.brief(self.home, path.parent.name)["evidence"])
+
+    def test_no_unearned_support_from_a_single_training_day(self):
+        path = self.run_stage(decision=dict(primary="paired"))
+        result = book.dynamic_review(path)
+        v = result["summary"]["phases"]["validation"]
+        self.assertEqual(v["methods"]["paired"]["pass"], 8)
+        self.assertEqual(v["methods"]["context"]["closed"], 8)
+        self.assertEqual(v["counts"]["pass"], 8)
+        self.assertEqual(result["account"]["validation"]["counts"]["pass"], 8)
+        self.assertNotIn("paired", v["decision"]["diagnostics"])
+
+    def test_shadow_pick_is_fixed_even_when_all_lower_bounds_fail(self):
+        def losses(key, label, *args):
+            rows = spread(key, label)
+            for at, fs, prices in rows:
+                prices["USDJPY"] = [((at+60*j)*1000,100.,100.5,99.5,100.) for j in range(60)]
+            return rows
+        with patch.object(d.mt, "month_frames", side_effect=losses):
+            path = self.run_stage(decision=dict(primary="edge"))
+        v = book.dynamic_review(path)["summary"]["phases"]["validation"]
+        self.assertEqual(v["methods"]["passed"]["losses"], 8)
+        self.assertEqual(v["methods"]["edge"]["pass"], 8)
+        self.assertEqual(v["decision"]["vs_blind"]["passed"]["n"], 8)
+
+    def test_disallow_unfundable_methods_and_duplicate_features(self):
+        for raw in ({"primary":"passed"}, {"primary":"blind"}, {"primary":"edge","days":True},
+                    {"primary":"edge","axes":["symbol","symbol"]}, {"primary":"edge","axes":["future"]}):
+            with self.assertRaises(ValueError):
+                d.seal(dict(self.spec,decision=raw), self.home)
+        with self.assertRaises(ValueError):
+            d.seal(dict(self.spec,decision=dict(primary="edge"),exits=["TR-20"]),self.home)
+
+    def test_once_per_day_and_paired_complete_only(self):
+        cfg = research.options(dict(primary="edge", axes=["cost"], days=3), [research.BASE])
+        train = research.Trial(cfg, 5, 2., 4)
+        for j in range(6):
+            labels = {"TR-20": 4.}
+            if j != 0:
+                labels[research.BASE] = 1.
+            train.learn((hour("202201", 48+j*24), "USDJPY", 1, 42),
+                        dict(entries=[(42, True), (43, True)], usable=labels, facts=dict(cost="mid")))
+        self.assertEqual(sum(n for n,s in train.rows[(42,"TR-20","all","*")].values()), 6)
+        frozen = research.Trial(cfg, 5, 2., 4, train.export())
+        delta = frozen.score(42, "TR-20", {"cost":"mid"}, paired=True)
+        self.assertEqual(delta["lower"], 3.)
+        with self.assertRaises(ValueError):
+            frozen.learn(None, None)
+
+    def test_exit_locks_once_and_stop_wins(self):
+        def position():
+            return exit_book.Position("USDJPY",1,100.,0,1.,1.,1.5,2.,exit_book.SWITCH,{"at":0})
+        p = position()
+        self.assertIsNone(p.bar(60,100.,101.5,100.,100.6,{"at":0}))
+        self.assertEqual(p.branch, "PRE-BE")
+        self.assertIsNone(p.bar(120,100.6,101.4,100.,101.3,{"at":0}))
+        self.assertEqual(p.bar(180,101.3,101.3,99.8,99.9,{"at":0})["branch"],"PRE-BE")
+        p = position()
+        p.bar(60,100.,101.2,100.,101.2,{"at":0})
+        self.assertEqual(p.branch, "TR-20")
+        self.assertEqual(p.bar(120,101.,103.,98.,102.,{"at":0})["reason"],"stop")
+        self.assertNotIn(exit_book.SWITCH, exit_book.EXITS)
+
+
+class FamilyTests(TestCase):
+    setUp = notebook.HypothesisLabTests.setUp
+    request = notebook.HypothesisLabTests.request
+    submit = notebook.HypothesisLabTests.submit
+
+    def test_independent_drafts_lineage_and_sealing(self):
+        for family in lab.FAMILIES:
+            proposals = lab.brief(self.home,self.source,family)["draft"]["proposals"]
+            self.assertTrue(proposals)
+            self.assertEqual({p["family"] for p in proposals},{family})
+        child = dict(self.p, family="decision", patch=dict(decision=dict(primary="recent")))
+        batch = self.submit(child)
+        item = lab.event(self.home,batch,"batch")["items"][0]
+        self.assertIn(item["id"],lab.tracks(lab.registry(self.home))["decision"])
+        plans = lab.checked(self.home,lab.prepare(self.home,batch))["plans"]
+        self.assertEqual({book.read(self.home/"dynamic"/k/"plan.json")["decision"]["primary"]
+                          for k in plans.values()}, {"context","recent"})
+        with self.assertRaisesRegex(ValueError,"family"):
+            self.submit(dict(self.p,family="untracked"))

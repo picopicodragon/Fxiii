@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import gzip
 import json
 
+from . import decision_research as decisions
 from . import continuous as sim, continuous_replay as previous, dynamic_l2 as d
 from . import exit_book as law, mt4_bars as mt, codex_research as book
 
@@ -16,9 +17,17 @@ VERSION="dynamic-4"
 BASE="ATR_BRACKET"
 
 
+def legacy_spec(spec):
+    return {k:v for k,v in spec.items() if k!="decision"}
+
+
 def locked(spec,home):
-    prior=previous.locked(spec,home)
-    code=sha256(prior["code"].encode()+Path(__file__).read_bytes()).hexdigest()
+    prior=previous.locked(legacy_spec(spec),home)
+    if "decision" in spec:
+        prior["decision"]=decisions.options(spec["decision"],prior["exits"])
+        prior["spec"]=spec
+    code=sha256(prior["code"].encode()+Path(__file__).read_bytes()+
+                Path(decisions.__file__).read_bytes()).hexdigest()
     return dict(prior,version=VERSION,code=code,coverage="panel_both_sides",
                 objective="discover",comparison=BASE if BASE in prior["exits"] else None)
 
@@ -103,7 +112,7 @@ def record(stream,row):
 
 def scan(folder,home,plan,phase,months):
     """Shard by disjoint phases only, never by an arbitrary holding cutoff."""
-    panel,arms,cfg,extras,_=previous.inputs(plan["spec"],home)
+    panel,arms,cfg,extras,_=previous.inputs(legacy_spec(plan["spec"]),home)
     reps=groups(panel)
     study=sim.Study(panel,arms,plan["spec"]["seed"],cfg,plan["fee"])
     study.boundary(phase)
@@ -223,6 +232,11 @@ class Research:
         self.pending={}
         self.counts=Counter()
         self.paired=defaultdict(Counter)
+        self.primary=plan.get("decision",{}).get("primary","context")
+        self.trial=None
+        if "decision" in plan:
+            self.trial=decisions.Trial(plan["decision"],cfg["minimum"],self.fee,self.spec["seed"],
+                                       None if model is None else model["decision"])
 
     def decision(self,at,fs,valid):
         # Only closed training labels reach the online signal. No validation updates.
@@ -236,10 +250,20 @@ class Research:
         available={s:tuple(a for a in self.arms if all(
             ctx[s].get(f) is not None for f in law.required(a))) for s in fs}
         choices={}
+        facts={}
+        if self.trial:
+            for s,row in evidence.items():
+                for side in (-1,1):
+                    f=decisions.features(at,row,side,self.fee)
+                    facts[s,side]=dict(f,symbol=s)
+                self.trial.margins[f["cost"]]+=1
         if self.model is not None:
+            before=self.previous.copy()
             choices=self.choose(tags,eligible,available,reasons)
+            if self.trial:
+                self.trial.choose(self,at,eligible,available,facts,choices,tags,before)
         reason="training" if self.model is None else (
-            "select" if "context" in choices else "pass" if eligible else "outside")
+            "select" if self.primary in choices else "pass" if eligible else "outside")
         self.counts[reason]+=1
         self.counts.update(hypotheses=len(tags)*len(self.arms),
                            outside_offers=len(tags)-len(eligible))
@@ -253,7 +277,8 @@ class Research:
                             self.physical[arm]["missing_evidence"]+=1
                     if available[s]:
                         self.pending[at,s,side,rep]=dict(entries=entries,choices=choices,
-                            expected=available[s],done={},partial=Counter())
+                            expected=available[s],done={},partial=Counter(),
+                            facts=facts.get((s,side)),usable={})
         return dict(at=at,l1=evidence,choices=choices,reason=reason,filters=reasons,
                     eligible=len(eligible),outside=len(tags)-len(eligible))
 
@@ -296,6 +321,8 @@ class Research:
         if arm not in group["expected"] or arm in group["done"]:
             raise ValueError("duplicate_label")
         group["done"][arm]=net
+        if self.trial and learn and net is not None:
+            group["usable"][arm]=net
         accumulate(self.physical[arm],status,net)
         choices=group["choices"]
         matches={}
@@ -305,14 +332,16 @@ class Research:
                 matches[name]=o["i"]
                 value=net-c["switch"] if net is not None else None
                 accumulate(self.methods[name],status,value)
+                if self.trial:
+                    self.trial.finish(at,name,c,value,status)
         if self.model is None and arm==BASE and learn and net is not None:
             self.online.direction[s].append(side*(net+self.fee))
         if self.model is not None:
             # A path shared by an eligible and a filtered hypothesis is actionable.
             # Count it once, even if multiple allocation variants describe it.
-            kind=("selected" if "context" in matches else
+            kind=("selected" if self.primary in matches else
                   "outside" if not any(t[-1] for t in group["entries"]) else
-                  "alternative" if "context" in choices else "pass")
+                  "alternative" if self.primary in choices else "pass")
             accumulate(self.unique_status[kind],status,net)
         for tag in group["entries"]:
             self.counts[status]+=1
@@ -324,11 +353,13 @@ class Research:
             if tag[-1]:
                 accumulate(self.cells[(tag[0],),arm],outcome,value)
             if self.model is not None:
-                label=("outside" if not tag[-1] else "pass" if "context" not in choices
-                       else "selected" if matches.get("context")==tag[0]
-                       else "equivalent" if "context" in matches else "alternative")
+                label=("outside" if not tag[-1] else "pass" if self.primary not in choices
+                       else "selected" if matches.get(self.primary)==tag[0]
+                       else "equivalent" if self.primary in matches else "alternative")
                 accumulate(self.status[label],status,net)
         if len(group["done"])==len(group["expected"]):
+            if self.trial and self.model is None:
+                self.trial.learn(key,group)
             control=group["done"].get(BASE)
             if control is not None:
                 for a,v in group["done"].items():
@@ -372,15 +403,17 @@ class Research:
                     positive_capture=selected/wins if wins else None,
                     completion=self.counts["closed"]/self.counts["hypotheses"]
                     if self.counts["hypotheses"] else None,
-                    methods=stats(self.methods),vs_bracket=dict(self.paired))
+                    methods=stats(self.methods),vs_bracket=dict(self.paired),
+                    **({"decision":self.trial.report()} if self.trial else {}))
 
     def export(self):
         return dict(learned=self.online.learned(),
+                    **({"decision":self.trial.export()} if self.trial and self.model is None else {}),
                     cells=[[tag,a,estimate(v,self.fee)] for (tag,a),v in self.cells.items()])
 
 
 def restore(data):
-    return dict(learned=data["learned"],
+    return dict(learned=data["learned"],decision=data.get("decision"),
                 scores={(tuple(k),a):v for k,a,v in data["cells"] if k[-1] is True or len(k)==1})
 
 def analyze(folder,phase,plan,inputs,stream,model=None):
@@ -463,7 +496,8 @@ def portfolio(folder,plan,inputs,months):
                 day=mt.broker_time(at)//86400
                 if b.day!=day:
                     b.day,b.opening=day,b.equity
-                choice=row["choices"].get("context") if row else None
+                primary=plan.get("decision",{}).get("primary","context")
+                choice=row["choices"].get(primary) if row else None
                 reason="pass" if row else "silent"
                 orders=[]
                 if study.blocked:
@@ -553,7 +587,7 @@ def run(folder,home,plan,stage,workers):
     spec=plan["spec"]
     if d.encode(plan)!=d.encode(locked(spec,home)):
         raise ValueError("different_engine")
-    inputs=previous.inputs(spec,home)
+    inputs=previous.inputs(legacy_spec(spec),home)
     phases=splits(spec,inputs[2])
     if plan["execution"] or plan["dispatch"]:
         raise ValueError("research_only")
