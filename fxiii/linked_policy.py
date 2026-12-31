@@ -124,7 +124,8 @@ class Account:
         day = mt.broker_time(at)//86400
         if day != self.day:
             # Settle the previous day first, including a close exactly on the boundary.
-            self.settle(mt.utc_time(day*86400))
+            if self.pending:
+                self.settle(mt.utc_time(day*86400))
             self.day, self.opening = day, self.equity
         self.settle(at)
         if self.pending:

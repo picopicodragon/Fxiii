@@ -159,3 +159,30 @@ class LinkedTests(unittest.TestCase):
             self.assertEqual(report["decision"]["decisions"]["use"],1)
             self.assertEqual(report["decision"]["accounts"]["linked"]["counts"]["closed"],1)
             json.dumps(report,allow_nan=False)
+
+    def test_day_rollover_with_pending_position(self):
+        acc = p.Account(1000000,2,.2)
+        first = 1704801600
+        acc.step(first,None,None,None)
+        acc.pending = (first+60,-100.)
+        acc.step(first+86400,None,None,None)
+        self.assertEqual(acc.opening,999900.)
+        self.assertEqual(acc.counts["closed"],1)
+
+    def test_split_keeps_missing_fills_without_outcome_peeking(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root/"archive"/"training"
+            folder.mkdir(parents=True)
+            source = {"atr":1,"price":100,"fx":1}
+            fill = dict(at=120,arm="ATR_BRACKET",status="entry",entry_delay=0,fee=2.1,
+                        price=100,symbol="USDJPY")
+            with gzip.open(folder/"ledger.gz","wb") as stream:
+                s.write(stream,dict(at=0,valid=True,fs={"USDJPY":source,"EURUSD":source},
+                                    events=[fill,dict(fill,side=-1),dict(arm="ATR_BRACKET",bp=50)]))
+                s.write(stream,dict(at=3600,valid=False,fs={"USDJPY":source},events=[]))
+                s.write(stream,dict(censored=[]))
+            phase,symbols = s.split(root/"archive",root,"training",2.1)
+            self.assertEqual(symbols,["EURUSD","USDJPY"])
+            self.assertEqual(list(s.op.records(root/phase/"USDJPY.gz")),[[0,100,1,1,0,[120,100,0]]])
+            self.assertIsNone(next(s.op.records(root/phase/"EURUSD.gz"))[-1])
