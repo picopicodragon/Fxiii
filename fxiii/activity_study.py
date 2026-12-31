@@ -16,7 +16,7 @@ from . import mt4_bars as mt
 
 from . import macro_replay
 
-VERSION = "activity-2"
+VERSION = "activity-3"
 
 
 def plan(home,base,digest,note,rounds,macro_archive=None):
@@ -87,24 +87,29 @@ def prepare(home,cfg,work,workers):
     return model,metrics
 
 
-def score(home,work,stage,phase,k,cfg,model,legacy,files):
+def cases(home,work,stage,phase,k,cfg,model,legacy,files):
     import numpy as np
     root = home/"episodes"/cfg["parent"]/"result"
-    folder = stage/phase
     tape = {s:np.load(work/(s+".npy"),mmap_mode="r") for s in cfg["symbols"][phase]}
     timeline = macro_replay.load(home,cfg["macro_snapshot"])
     signals = Features({s:np.load(work/(s+".ctx.npy"),mmap_mode="r") for s in tape})
-    rules = [pol.Rule(**r) for r in cfg["rules"] if r["name"]!="legacy_fixed"]
     paths = f"{phase}/{k}.paths.gz"
     books = f"{phase}/{k}.books.gz"
     for name in (paths,books):
         op.verify(root/name,files[name])
     inputs = zip(op.records(root/paths),op.records(root/books),strict=True)
+    for (meta,raw),(labels,control) in inputs:
+        if meta["start"]!=labels["start"]:
+            raise ValueError("clock")
+        steps = replay.decode(raw,cfg,tape,signals,model,timeline)
+        yield meta,steps,labels,control,tape
+
+
+def score(home,work,stage,phase,k,cfg,model,legacy,files):
+    folder = stage/phase
+    rules = [pol.Rule(**r) for r in cfg["rules"] if r["name"]!="legacy_fixed"]
     with gzip.open(folder/f"{k}.books.gz","wb",1) as out:
-        for (meta,raw),(labels,control) in inputs:
-            if meta["start"]!=labels["start"]:
-                raise ValueError("clock")
-            steps = replay.decode(raw,cfg,tape,signals,model,timeline)
+        for meta,steps,labels,control,_ in cases(home,work,stage,phase,k,cfg,model,legacy,files):
             initial = steps[0][2]["full"]
             meta["prior_regime"] = meta["regime"]
             meta["regime"] = Counter(x.state for x in initial).most_common(1)[0][0] if initial else "missing"
@@ -146,7 +151,7 @@ def summarize(folder,cfg):
         if not rows or len({m["start"] for m,b in rows})!=len(rows) or any(set(b)!=set(names) for m,b in rows):
             raise ValueError("balance")
         phases[phase] = dict(episodes=len(rows),books=old.summarize(rows,names),changes=extra(rows))
-        if cfg.get("version")==VERSION:
+        if cfg.get("version") in (VERSION,"activity-2"):
             counts = phases[phase]["books"]["full"]["counts"]
             n,total = counts.get("paired_macro",0),counts.get("pair_observations",0)
             phases[phase]["coverage"] = dict(observations=total,with_macro=n,
@@ -207,7 +212,7 @@ def review(home,key):
     result = book.read(dest/"summary.json")
     files = {f"{p}/{k}.books.gz" for p in prior.PHASES for k in range(parent.SHARDS)}
     macro_replay.load(home,cfg.get("macro_snapshot"))
-    if (cfg["version"] not in (VERSION,"activity-1") or result["plan"]!=key or set(result["files"])!=files
+    if (cfg["version"] not in (VERSION,"activity-1","activity-2") or result["plan"]!=key or set(result["files"])!=files
             or any(item[k] is not False for item in (cfg,result) for k in lab.SAFE)):
         raise ValueError("manifest")
     for name,code in result["files"].items():

@@ -8,6 +8,7 @@ import sqlite3
 
 from .contracts import require
 from .layer_one import validate_record
+from . import fundamentals as fund
 from .journal import canonical
 
 
@@ -21,9 +22,7 @@ def freeze(home, path):
             record = json.loads(data)
             validate_record(record)
             require(record["at"]==at,"record_time")
-            rows.append(dict(at=at,until=record["valid_until"],id=record["id"],
-                             legs={k:[v["bias"],v["confidence"]]
-                                   for k,v in record["assessment"]["currencies"].items()}))
+            rows.append(fund.snapshot(record))
     require(bool(rows),"empty_macro_archive")
     raw = canonical(rows).encode()
     key = sha256(raw).hexdigest()
@@ -54,11 +53,18 @@ class Timeline:
 
     def at(self, now):
         i = bisect_right(self.times, now)-1
-        return self.rows[i] if i>=0 and now<self.rows[i]["until"] else None
+        if i>=0:
+            row=self.rows[i]
+            if now<row.get("valid_until",row.get("until")):
+                return row
+        return None
 
 
 def contrast(record, symbol, now):
     """L2 research hypothesis. Require both currencies and discount old evidence."""
+    if record and "version" in record:
+        value=fund.evaluate(fund.pair(record,symbol,now),symbol,now,offline=True)
+        return None if value is None else value["pressure"]
     if not record or not record["at"]<=now<record["until"]:
         return None
     a,b = (record["legs"][k] for k in (symbol[:3],symbol[3:]))

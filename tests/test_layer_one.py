@@ -120,8 +120,8 @@ class LayerOneTests(unittest.TestCase):
                 payload = json.loads(body["input"][1]["content"])
                 calls.append(payload)
                 if "headlines" in payload:
-                    biases = {c:dict(bias="UNKNOWN",confidence=0,reason="missing",citations=[]) for c in l1.CURRENCIES}
-                    biases["USD"]=dict(bias="UP",confidence=.6,reason="Fed",citations=[0])
+                    biases = {c:dict(bias="UNKNOWN",confidence=0,reason="missing",citations=[],scores=[]) for c in l1.CURRENCIES}
+                    biases["USD"]=dict(bias="UP",confidence=.6,reason="Fed",citations=[0],scores=["policy:50","h4:75"])
                     reply = dict(currencies=biases,risks=[],counterargument="test",
                                  scenarios=[dict(driver="test",impact="test",duration="test",refutation="test")]*2)
                 else:
@@ -147,7 +147,9 @@ class LayerOneTests(unittest.TestCase):
             self.assertEqual(len(calls),2)
             detail=rt.journal.view()["latest_l2_review"]["payload"]
             self.assertEqual(detail["model_response"]["assessment"]["conflict"],"disagree")
-            self.assertEqual(detail["layer_one"]["legs"]["USD"]["bias"],"UP")
+            self.assertEqual(detail["layer_one"]["legs"]["USD"]["direction"],1)
+            self.assertEqual(detail["layer_one"]["legs"]["USD"]["policy"],.5)
+            self.assertNotIn("reason",calls[1]["layer_one"]["legs"]["USD"])
             self.assertNotIn("observation",calls[0])
             self.assertNotIn("outlook",calls[1])
             self.assertIn("H4",calls[1]["layer_three"]["facts"]["frames"])
@@ -163,6 +165,7 @@ class LayerOneTests(unittest.TestCase):
             history = macro_replay.load(root,digest)
             self.assertIsNone(history.at(NOW-611))
             self.assertEqual(history.at(NOW)["id"],record["id"])
+            self.assertEqual(l1.fund.pair(history.at(NOW),"USDJPY",NOW),calls[1]["layer_one"])
             self.assertIsNone(history.at(NOW+6590))
             self.assertIsNone(macro_replay.contrast(history.at(NOW),"USDJPY",NOW))
             (root/"macro-snapshots"/(digest+".json")).write_text("[]")
