@@ -141,6 +141,9 @@ class Runtime:
         return count
     def cycle(self,bridge,spread_cap,*,clock=time.time,provider2=None,settings2=None,exploratory=False,cloud_provider=None,idle_reason=None):
         require(finite(spread_cap) and 0<spread_cap<=10,"invalid_research_spread")
+        # Mature historical outcomes before acquiring a short-lived decision quote.
+        settled=self.settle(clock())
+        self.ledger.tick(clock())
         started=clock()
         key,quotes,snapshot = currency.observe(bridge,self.root/"currency.sqlite3",clock)
         history,activity,stats={},{},{}
@@ -160,8 +163,6 @@ class Runtime:
         market_peers=peers
         peers={s:{f:{**r,"bars":r["bars"][-30:]} for f,r in series.items()
                   if f=="M15" or (not quotes and f=="H1")} for s,series in peers.items()}
-        settled=self.settle(clock())
-        self.ledger.tick(clock())
         claimed = {}
         try:
             current = layer_one.latest(self.macro,started) if public_macro.approved(self.root,"openai_analysis") else None
@@ -169,11 +170,14 @@ class Runtime:
             current = None
             self.macro_health = "archive_error"
         forecast_counts = Counter()
+        expired=0
         for s,d in feed["observations"].items():
             now=clock()
             obs=Observation(**d["observation"])
             try:obs.validate(now)
-            except ValueError:continue
+            except ValueError:
+                expired+=1
+                continue
             if not self.claim_cycle(obs,now):continue
             d["macro"] = layer_one.pair_context(current,s,obs.received) if current and current["valid_until"]>now else None
             d["changes"] = layer_three.transitions(self.l3_state,s,d["frames"],(obs.bid+obs.ask)/2,d.get("carry"))
@@ -313,6 +317,7 @@ class Runtime:
                 "abstention":study,"tick_volume":stats,
                 "registered_anchor_count":len(registered),"quotes_recorded":quote_count,"research_evaluations":dict(evaluations),
                 "forecast_counts":dict(forecast_counts),"currency":snapshot,
+                "claimed":len(claimed),"invalid_observations":expired,
                 "settled_paths":settled,"selection_count":sum(x.get("strategy_id") is not None for x in decisions),
                 "selection_reasons":dict(Counter(x["reason"] for x in decisions)),"account_risk_complete":False,"execution":False}
 

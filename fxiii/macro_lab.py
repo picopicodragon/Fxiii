@@ -2,7 +2,7 @@
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import replace
+from dataclasses import asdict
 from hashlib import sha256
 from math import prod
 from pathlib import Path
@@ -10,12 +10,13 @@ from tempfile import TemporaryDirectory
 
 from . import fundamentals as fund, activity_study as study, activity_replay as replay
 from .activity_policy import Rule
+from . import macro_analysis as analysis
 from .contracts import require
 from .journal import canonical
 
-AXES = dict(direction=7,confidence=5,duration=5,age=5,uncertainty=5,importance=4,pivot=4,velocity=5)
+AXES = analysis.AXES
 TOTAL = prod(AXES.values())
-ACCURACY = (40,45,50,55,60,65,70,80)
+ACCURACY = analysis.ACCURACY
 FUTURE = ("inverse","oracle",*(f"accuracy_{p}" for p in ACCURACY))
 CAUSAL = ("random","persistent","delayed","stale","missing_currency","missed_event",
           "conflict","flip","overconfident_flip","uncertain","event_only","no_event","no_direction_signal")
@@ -143,6 +144,7 @@ def compare(base,changed,trace,other):
         return c
     x,y=base["net"],changed["net"]
     delta=y-x
+    c["dd_delta"]=changed.get("dd",0)-base.get("dd",0)
     c.update(paired=1,improved=int(y>x),worse=int(y<x),equal=int(y==x),
              base_net=x,net=y,delta=delta,fees=changed["fees"],fee_delta=changed["fees"]-base["fees"],
              loss_avoided=int(x<0<=y),loss_widened=int(y<x<0),loss_reduced=int(x<y<0),
@@ -215,24 +217,38 @@ def shard(args):
     rules=[Rule(**r) for r in cfg["rules"] if r["name"] in settings["policies"]]
     end=study.mt.utc_time(study.mt.period_range(cfg["months"][phase][-1])[1])
     totals=defaultdict(Counter)
+    blocks=defaultdict(Counter)
+    contrasts=analysis.columns(settings["factorial"]) if settings["factorial"] else {}
     starts=[]
     for meta,steps,_,_,tape in study.cases(home,work,None,phase,k,cfg,model,{},files):
         starts.append(meta["start"])
+        if settings["pair"]:
+            steps=[(at,last,dict(m,full=[x for x in m["full"] if x.ev.route.symbol==settings["pair"]]),paths)
+                   for at,last,m,paths in steps]
         labels={}
         if any(n in FUTURE for n in names):
             for at,_,menus,_ in steps:
                 for s in {x.ev.route.symbol for x in menus["full"]}:
                     labels[s,at]=future_direction(tape[s],at,end)
+        samples=[]
         for seed in settings["seeds"]:
             rows=experiment(steps,cfg,names,rules,seed,labels)
             combine(totals,{(seed,*key):v for key,v in rows.items()})
-    return phase,starts,totals
+            samples.append(rows)
+        week=(meta["start"]+3*86400)//604800
+        analysis.observe(blocks,week,analysis.contexts(steps),samples,settings,contrasts)
+    return phase,starts,totals,blocks
 
 
-def design(rounds,mode,offset,count,seeds):
-    require(mode in ("stress","diagnostic","grid") and 1<=seeds<=100,"experiment")
+def design(rounds,mode,offset,count,seeds,pair=None):
+    require(mode in ("stress","diagnostic","grid","screen","factorial") and 1<=seeds<=100,"experiment")
     require(0<=offset<TOTAL and 1<=count<=512 and offset+count<=TOTAL,"grid_bounds")
-    if mode=="grid":
+    factors={}
+    if mode in ("screen","factorial"):
+        require(seeds==1,"deterministic_design")
+        factors=analysis.factorial(mode=="factorial")
+        names=list(factors)
+    elif mode=="grid":
         # A coprime stride permutes the full space without replacement across chunks.
         names=[f"grid_{i*104729%TOTAL}" for i in range(offset,offset+count)]
         require(seeds==1,"deterministic_grid")
@@ -240,13 +256,19 @@ def design(rounds,mode,offset,count,seeds):
         names=list(FUTURE if mode=="diagnostic" else CAUSAL)
     policies=[r.name for r in study.pol.designs(rounds) if r.name.startswith("search") or
               r.name in ("full","macro_emphasis","conflict_wait","conflict_fade","no_size","no_exit")]
-    return dict(mode=mode,names=names,policies=policies,seeds=list(range(seeds)),
+    policies+=list(p for p in analysis.ARMS if p not in policies)
+    return dict(mode=mode,names=names,policies=policies,seeds=list(range(seeds)),pair=pair,
+                factorial=factors,arms=list(analysis.ARMS),min_weeks=analysis.MIN_WEEKS,
+                min_episodes=analysis.MIN_EPISODES,analysis_version=1,
                 future_labels=mode=="diagnostic",baseline="same_policy_without_macro",promotable=False)
 
 
-def run(home,parent,quotes,note,rounds,workers,mode,offset,count,seeds):
+def run(home,parent,quotes,note,rounds,workers,mode,offset,count,seeds,pair=None):
     cfg=dict(study.plan(home,parent,quotes,note,rounds))
-    cfg["experiment"]=design(rounds,mode,offset,count,seeds)
+    require(pair is None or all(pair in cfg["symbols"][p] for p in study.prior.PHASES),"pair_coverage")
+    cfg["experiment"]=design(rounds,mode,offset,count,seeds,pair)
+    cfg["rules"]=[*cfg["rules"],asdict(Rule("macro_ignore",macro_weight=0)),
+                  asdict(Rule("macro_reduced",macro_weight=.1)),asdict(Rule("macro_contrary"))]
     key=fund.digest(cfg)
     root=home/"macro-experiments"/mode/key
     root.mkdir(parents=True,exist_ok=True)
@@ -261,34 +283,69 @@ def run(home,parent,quotes,note,rounds,workers,mode,offset,count,seeds):
     study.op.verify(path,cfg["summary"])
     parent_result=study.book.read(path)
     results={}
+    reports={}
+    frozen=None
     with TemporaryDirectory(dir=root) as tmp:
         work=Path(tmp)
         model,_=study.prepare(home,cfg,work,workers)
         with ProcessPoolExecutor(workers) as pool:
             for phase in study.prior.PHASES:
                 stats=defaultdict(Counter)
+                blocks=defaultdict(Counter)
+                if phase=="validation":
+                    require(frozen is not None,"missing_frozen_rules")
                 seen=set()
                 jobs=((home,work,cfg,phase,k,{} if phase=="training" else model,parent_result["files"])
                       for k in range(study.parent.SHARDS))
-                for i,(_,starts,part) in enumerate(pool.map(shard,jobs),1):
+                for i,(_,starts,part,summary) in enumerate(pool.map(shard,jobs),1):
                     require(not seen.intersection(starts) and len(set(starts))==len(starts),"duplicate_episode")
                     seen.update(starts)
                     combine(stats,part)
+                    combine(blocks,summary)
                     print(phase,i,study.parent.SHARDS,flush=True)
                 require(len(seen)==parent_result["phases"][phase]["counts"]["episodes"],"coverage")
                 results[phase]=[dict(seed=s,scenario=n,policy=p,**report(c)) for (s,n,p),c in sorted(stats.items())]
-    result=dict(plan=key,phases=results,experiment=cfg["experiment"],**study.lab.SAFE)
+                reports[phase]=analysis.summarize(blocks)
+                if phase=="tuning":
+                    frozen=analysis.decide(reports[phase])
+    packet=analysis.handoff(key,cfg["experiment"],reports,frozen)
+    result=dict(plan=key,phases=results,experiment=cfg["experiment"],analysis=reports,
+                codex=packet,**study.lab.SAFE)
     with dest.open("xb") as f:
         f.write(canonical(result).encode())
-    require(study.book.read(dest)==result,"report")
+    require(canonical(study.book.read(dest))==canonical(result),"report")
+    with (root/"codex.json").open("xb") as f:
+        f.write(canonical(packet).encode())
+    with (root/"manifest.json").open("xb") as f:
+        f.write(canonical({"plan":key,"report":study.d.digest_file(dest),"codex":fund.digest(packet)}).encode())
+    verify(root)
     return key
+
+
+def verify(root):
+    manifest=study.book.read(root/"manifest.json")
+    require(manifest["plan"]==root.name,"plan_id")
+    for name,key in (("plan","plan"),("report","report"),("codex","codex")):
+        study.op.verify(root/(name+".json"),manifest[key])
+    report=study.book.read(root/"report.json")
+    cfg=study.book.read(root/"plan.json")
+    settings=cfg["experiment"]
+    require(report["plan"]==root.name and report["experiment"]==settings and
+            settings["mode"]==root.parent.name and settings["promotable"] is False and
+            settings["future_labels"]==(settings["mode"]=="diagnostic") and
+            all(obj[k] is False for obj in (cfg,report) for k in study.lab.SAFE),"experiment")
+    reports=report["analysis"]
+    packet=analysis.handoff(root.name,settings,reports,analysis.decide(reports["tuning"]))
+    require(packet==report["codex"]==study.book.read(root/"codex.json"),"attribution")
+    return packet
 
 
 if __name__=="__main__":
     cli=argparse.ArgumentParser()
     for field in ("parent","quotes","note"):
         cli.add_argument(field)
-    cli.add_argument("--mode",choices=("stress","diagnostic","grid"),required=True)
+    cli.add_argument("--mode",choices=("stress","diagnostic","grid","screen","factorial"),required=True)
+    cli.add_argument("--pair")
     cli.add_argument("--rounds",type=int,default=36)
     cli.add_argument("--workers",type=int,choices=range(1,11),default=4)
     cli.add_argument("--offset",type=int,default=0)
