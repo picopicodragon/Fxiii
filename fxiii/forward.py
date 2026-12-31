@@ -14,6 +14,7 @@ from .contracts import ModelSettings, require
 from .journal import canonical
 from .market_feed import default_root
 from .runtime import Runtime
+from . import layer_one, public_macro
 from .mesh import search
 from .status_file import publish_text
 from .web import make_server, runtime_home
@@ -42,6 +43,7 @@ class ResearchProvider(Provider):
         self.selection = self if role == "L1" else None
         self.challenger = None
         self.legacy = "layers" not in config
+        self.swing_review = not self.legacy
         if not self.legacy:
             layers = config["layers"]
             if role == "L1":
@@ -70,6 +72,11 @@ class ResearchProvider(Provider):
         require((layer, operation) in allowed
                 and settings == self.settings and self.failure is None, "invalid_research_scope")
         consent(self.root)
+        if (payload.get("analysis")=="currency_fundamentals" or
+                (payload.get("layer_one") or {}).get("macro") or
+                any(r["facts"].get("fundamental") for r in payload.get("evidence",{}).values())):
+            require(public_macro.approved(self.root,"openai_analysis"),"macro_consent_required")
+        require(not (self.root/"forward.stop").exists(),"stopped")
         require(not self.journal.emergency() and self.ledger.monthly_limit() is not None, "paused")
         try:
             return super().call(layer, operation, settings, payload, schema)
@@ -95,8 +102,11 @@ def observe(runtime, provider, bridge, spread):
     if provider:
         try:
             if provider.ready(time.time()):
-                options = dict(provider1=provider, provider2=provider.selection, settings1=provider.settings,
-                               settings2=provider.selection.settings, exploratory=True)
+                if getattr(provider,"swing_review",False) and layer_one.refresh(runtime,provider):
+                    options["idle_reason"] = "shared_fundamental_review"
+                else:
+                    options = dict(provider1=provider, provider2=provider.selection, settings1=provider.settings,
+                                   settings2=provider.selection.settings, exploratory=True)
             else:
                 options["idle_reason"] = ("emergency_stop" if runtime.journal.emergency() else
                                           "provider_paused" if provider.failure else "interval_wait")
@@ -135,6 +145,8 @@ def main():
         sampler.start()
         link=threading.Thread(target=research_link.worker,args=(runtime,stop),daemon=True)
         link.start()
+        collector = threading.Thread(target=public_macro.worker,args=(runtime,stop),daemon=True)
+        collector.start()
         cycles = 0
         failures = 0
         missed_updates = 0
@@ -175,6 +187,7 @@ def main():
         stop.set()
         sampler.join(timeout=12)
         link.join(timeout=5)
+        collector.join(timeout=10)
         server.shutdown()
 
 

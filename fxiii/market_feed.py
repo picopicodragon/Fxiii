@@ -14,6 +14,7 @@ from pathlib import Path
 from .contracts import Observation, require, finite
 from .journal import canonical
 from .derived import pullback, mood
+from . import technical
 
 SYMBOLS=("USDJPY","MXNJPY","AUDJPY","AUDUSD")
 FRAMES={"M1":("pullback_M1",60),"M5":("M5",300),"M15":("M15",900),"H1":("H1",3600),"H4":("H4",14400),"D1":("D1",86400),"W1":("W1",604800)}
@@ -144,13 +145,15 @@ def observation(symbol,d,origin,received,frames,identity,off,currency_panel,tick
     if ticks:
         facts[evidence_id("volume",ticks)]=dict(origin=currency_panel[1]["at"],received=received,
                                               facts={"tick_volume":ticks})
+    for frame_data in frames.values():
+        frame_data["metrics"] = technical.metrics(frame_data["bars"])
     obs=Observation(evidence_id("obs",{"quote":quote,"evidence_ids":sorted(facts)}),symbol,origin,received,d["bid"],d["ask"],tuple(sorted(facts)))
     obs.validate(received)
     # Only local price shape, not an AI L1 outlook or a macro claim.
     view=mood.overview(frames,received)
     condition="trend" if view["state"] in ("up","down") else "range" if view["state"]=="flat" else "unknown"
     return {"observation":asdict(obs),"evidence":facts,"frames":frames,"condition":condition,"account_risk_complete":False,
-                 "fundamental_evidence":"unavailable","evidence_class":"prospective_observation"}
+                 "carry":technical.carry(d),"fundamental_evidence":"unavailable","evidence_class":"prospective_observation"}
 
 def collect(root,*,clock=time.time,currency_panel=None,ticks=None,monitor=None):
     """Read-only market collection. Current bridge filters its own positions;
