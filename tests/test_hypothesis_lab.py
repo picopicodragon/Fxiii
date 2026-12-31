@@ -109,6 +109,23 @@ class HypothesisLabTests(TestCase):
             lab.register(self.home, dict(self.request(self.p), reserve_from="202203"))
         self.assertFalse(lab.registry(self.home))
 
+    def test_preflight_checks_all_plans_before_any_worker_is_created(self):
+        batch = self.submit(self.p, self.q)
+        ident = lab.prepare(self.home, batch)
+        plans = lab.checked(self.home, ident)["plans"]
+        last = list(plans.values())[-1]
+        (self.home/"dynamic"/last/"plan.json").write_bytes(b"{}")
+        with patch.object(lab, "ProcessPoolExecutor", side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError, "changed_plan"):
+                lab.run_batch(self.home, ident, 2)
+
+    def test_referenced_months_survive_restarting_from_an_earlier_archive(self):
+        req = dict(self.request(self.p), additional_used=["202301"], reserve_from="202302")
+        batch = lab.register(self.home, req)
+        self.assertIn("202301", lab.event(self.home, batch, "batch")["items"][0]["used"])
+        with self.assertRaisesRegex(ValueError, "used_holdout"):
+            self.submit(self.q)
+
     def test_multi_parent_ancestry_and_tamper_detection(self):
         parent = self.submit(self.p, self.q)
         ids = [v["id"] for v in lab.event(self.home, parent, "batch")["items"]]

@@ -208,7 +208,7 @@ def brief(home, source):
                             "目安は20～30案。重複案を増やさず、対立案と各層を一つずつ戻した対照を含める。",
                             "候補外と見送り、費用と欠測、未決済の両面を調べる。決済数を目標にしない。",
                             "再利用した期間は探索専用。新しい計算を開始せず、登録と実行を分ける。"],
-                draft=dict(source=source, fingerprint=digest(packet), reserve_from="",
+                draft=dict(source=source, fingerprint=digest(packet), reserve_from="", additional_used=[],
                            proposals=list(starting_points(packet, plan))),
                 axes={k: v for k, v in grid_for(panel).items() if k != "end"},
                 available_exits=exit_book.EXITS, history=history(events),
@@ -288,7 +288,7 @@ def signature(plan, spec):
 
 
 def register(home, request):
-    fields(request, ("source", "fingerprint", "reserve_from", "proposals"))
+    fields(request, ("source", "fingerprint", "reserve_from", "proposals"), ("additional_used",))
     source = request["source"]
     plan, report = archive(home, source)
     packet = brief_packet(plan, report)
@@ -303,6 +303,10 @@ def register(home, request):
     events = registry(home)
     known = history(events)
     exposed = set(packet["used"])
+    for month in unique(request.get("additional_used", [])):
+        if not isinstance(month, str) or not re.fullmatch(r"[0-9]{4}(0[1-9]|1[0-2])", month):
+            raise ValueError("used_month")
+        exposed.add(month)
     for prior in known.values():
         exposed.update(prior["used"])
     items = []
@@ -385,6 +389,12 @@ def prepare(home, batch_id, *, verify=None):
         plans = {name: digest(replay.locked(spec, home)) for name, spec in jobs.items()}
         if plans != verify["plans"] or pending != verify["pending"]:
             raise ValueError("changed_protocol")
+        # Fail the whole batch before dispatching any work, even if only the
+        # last file has changed. Each worker still verifies its own inputs.
+        for plan_id in plans.values():
+            path = home/"dynamic"/plan_id/"plan.json"
+            if not path.is_file() or d.digest_file(path) != plan_id:
+                raise ValueError("changed_plan")
         return verify
     plans = {name: d.seal(spec, home) for name, spec in jobs.items()}
     return save(home, dict(kind="prepared", batch=batch_id, plans=plans, pending=pending, **SAFE))
@@ -442,7 +452,7 @@ def review(home, request):
 
 
 def main():
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     action = cli.add_mutually_exclusive_group(required=True)
     for name in ("brief", "prepare", "compare", "run-batch", "show"):
         action.add_argument("--"+name)
@@ -453,15 +463,15 @@ def main():
     home = d.c.HOME
     if args.workers and args.run_batch is None:
         cli.error("--workers requires --run-batch")
-    if args.brief:
+    if args.brief is not None:
         output = brief(home, args.brief)
     elif args.register:
         output = register(home, book.read(args.register))
-    elif args.prepare:
+    elif args.prepare is not None:
         output = prepare(home, args.prepare)
-    elif args.run_batch:
+    elif args.run_batch is not None:
         output = run_batch(home, args.run_batch, args.workers or 1)
-    elif args.compare:
+    elif args.compare is not None:
         comparison = compare(home, args.compare)
         output = dict(comparison, fingerprint=digest(comparison))
     elif args.review:
