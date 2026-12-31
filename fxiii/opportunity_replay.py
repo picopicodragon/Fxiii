@@ -215,6 +215,7 @@ class Research:
         self.model=model
         self.cells=defaultdict(Counter)
         self.status=defaultdict(Counter)
+        self.unique_status=defaultdict(Counter)
         self.physical=defaultdict(Counter)
         self.methods=defaultdict(Counter)
         self.previous={}
@@ -306,6 +307,13 @@ class Research:
                 accumulate(self.methods[name],status,value)
         if self.model is None and arm==BASE and learn and net is not None:
             self.online.direction[s].append(side*(net+self.fee))
+        if self.model is not None:
+            # A path shared by an eligible and a filtered hypothesis is actionable.
+            # Count it once, even if multiple allocation variants describe it.
+            kind=("selected" if "context" in matches else
+                  "outside" if not any(t[-1] for t in group["entries"]) else
+                  "alternative" if "context" in choices else "pass")
+            accumulate(self.unique_status[kind],status,net)
         for tag in group["entries"]:
             self.counts[status]+=1
             if self.model is None and not learn and net is not None:
@@ -356,7 +364,14 @@ class Research:
             raise ValueError("hypothesis_balance")
         def stats(table):
             return {k:estimate(v,self.fee) for k,v in table.items()}
+        # These are ex-post opportunity diagnostics, never dollar account returns.
+        wins=sum(x["wins"] for x in self.unique_status.values())
+        selected=self.unique_status.get("selected",Counter())["wins"]
         return dict(counts=self.counts,by_exit=stats(self.physical),selection=stats(self.status),
+                    distinct=stats(self.unique_status),missed_positive_paths=wins-selected,
+                    positive_capture=selected/wins if wins else None,
+                    completion=self.counts["closed"]/self.counts["hypotheses"]
+                    if self.counts["hypotheses"] else None,
                     methods=stats(self.methods),vs_bracket=dict(self.paired))
 
     def export(self):
@@ -488,9 +503,13 @@ def verify_fit(folder,manifest):
 def review(result,summary,settings,*,check_shards=True):
     folder=result.parent
     if (settings["version"]!=VERSION or summary["plan"]!=folder.name
+            or settings["execution"] or settings["dispatch"] or summary["version"]!=VERSION
             or summary["independent"] is not False):
         raise ValueError("discovery_archive")
     if check_shards:
+        expected=splits(settings["spec"],dict(tune=settings["spec"].get("meta",{}).get("tune")))
+        if {p:i["months"] for p,i in summary["scan"].items()}!=expected:
+            raise ValueError("missing_phase")
         for phase,info in summary["scan"].items():
             if phase not in ("training","tuning","validation") or shard(
                     folder,phase,info["months"])!=info:
@@ -536,6 +555,8 @@ def run(folder,home,plan,stage,workers):
         raise ValueError("different_engine")
     inputs=previous.inputs(spec,home)
     phases=splits(spec,inputs[2])
+    if plan["execution"] or plan["dispatch"]:
+        raise ValueError("research_only")
     # Each stage is a stopping point. Reuse completed predecessors after verification.
     jobs=[(folder,home,plan,p,months) for p,months in phases.items() if not (folder/p).exists()]
     if workers>1 and jobs:

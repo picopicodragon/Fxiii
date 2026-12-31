@@ -89,7 +89,11 @@ class DiscoveryTests(TestCase):
         self.assertEqual(counts["panel_paths"],64)
         self.assertEqual(counts["unique_paths"],32)
         self.assertEqual(counts["closed"],32)
-        self.assertEqual(r["phases"]["validation"]["counts"]["closed"],64)
+        validation=r["phases"]["validation"]
+        self.assertEqual(validation["counts"]["closed"],64)
+        self.assertEqual(sum(v["closed"] for v in validation["distinct"].values()),32)
+        self.assertEqual(validation["positive_capture"],.5)
+        self.assertEqual(validation["missed_positive_paths"],8)
 
     def test_unavailable_exit_is_not_a_loss(self):
         result=self.run_stage(exits=["ATR_BRACKET","AI_REVERSE"])
@@ -129,6 +133,50 @@ class DiscoveryTests(TestCase):
         self.assertEqual(r["unresolved"],28)
         self.assertEqual(r["missing_entry"],4)
         self.assertEqual(r.get("closed",0),0)
+
+    def test_phase_end_censors_without_realizing_or_training(self):
+        def tail(key,label,*rest):
+            end=d.mt.utc_time(d.mt.period_range(label)[1])
+            out=[]
+            for at in (end-7200,end-3600):
+                _,fs,rows=frame(at)
+                rows["USDJPY"]=[((at+j*60)*1000,100.,100.,100.,100.) for j in range(60)]
+                out.append((at,fs,rows))
+            return out
+        with patch.object(d.mt,"month_frames",side_effect=tail):
+            result=self.run_stage("select",exits=["PROTECT"])
+        r=book.dynamic_review(result)["summary"]
+        self.assertEqual(r["scan"]["training"]["counts"]["censored"],4)
+        self.assertEqual(r["scan"]["validation"]["counts"]["censored"],8)
+        self.assertNotIn("mean",r["phases"]["validation"]["by_exit"]["PROTECT"])
+        self.assertFalse(r["phases"]["validation"]["counts"].get("select"))
+
+    def test_rejected_paper_funding_has_no_effect_on_discovery(self):
+        def no_conversion(*args):
+            out=frames(*args)
+            for _,fs,_ in out:
+                fs["USDJPY"]["fx"]=None
+            return out
+        with patch.object(d.mt,"month_frames",side_effect=no_conversion):
+            result=self.run_stage()
+        data=book.dynamic_review(result)
+        self.assertEqual(data["account"]["validation"]["counts"]["conversion"],8)
+        self.assertEqual(data["summary"]["phases"]["validation"]["methods"]["context"]["closed"],8)
+
+    def test_partitioning_rejects_invalid_worker_count(self):
+        with self.assertRaisesRegex(ValueError,"discovery_options"):
+            d.run(d.seal(self.spec,self.home),self.home,workers=0)
+
+    def test_outside_context_preserves_both_directions(self):
+        spec=dict(self.spec,meta=dict(minimum=5,tune="202202",rules=[
+            dict(id=i,when=dict(side=side),action="stop")
+            for i in (FIRST,SECOND) for side in (-1,1)]))
+        result=d.run(d.seal(spec,self.home),self.home)
+        data=book.dynamic_review(result)["summary"]["phases"]["validation"]
+        self.assertEqual(data["counts"]["outside"],8)
+        self.assertEqual(data["selection"]["outside"]["closed"],64)
+        self.assertEqual(data["distinct"]["outside"]["wins"],32)
+        self.assertFalse(data["methods"]["context"].get("closed"))
 
     def test_tamper_is_not_silently_resumed(self):
         folder=self.run_stage("scan")
