@@ -6,6 +6,8 @@ from random import Random
 from . import mt4_bars as mt
 
 BASE = "ATR_BRACKET"
+# Independent common random numbers across candidate-sampler seeds and variants.
+CONTROL_SEED = 514
 PRIMARY = ("context", "edge", "paired", "recent", "confirm")
 AXES = ("cost", "volume", "alignment", "reversal", "session", "symbol", "regime", "vote", "cost_volume")
 SHADOW = ("blind", "single", "edge", "paired", "recent", "confirm", "passed", "runner")
@@ -141,7 +143,6 @@ class Trial:
     def choose(self, study, at, eligible, available, facts, choices, tags, prior):
         self.observations += 1
         rng = Random(f"blind/{self.seed}/{at}")
-        ties = Random(f"ties/{self.seed}/{at}")
         jitter = {}
         edges = set()
         primary = self.cfg["primary"]
@@ -154,7 +155,9 @@ class Trial:
                 switch = switch_fee if prior.get(name) not in (None, (offer.i, arm)) else 0.
             # Resolve ties once per distinct path, independently of alias count.
             if path not in jitter:
-                jitter[path] = ties.random()
+                cfg = study.panel[offer.i]
+                shape = (cfg["delay"], cfg["stop"], cfg["target"])
+                jitter[path] = Random(f"ties/{self.seed}/{at}/{offer.symbol}/{offer.side}/{shape}/{arm}").random()
             rank = (score, jitter[path], -offer.i, offer.symbol, offer.side, arm)
             table = ranks[name]
             if path not in table or table[path]["rank"] < rank:
@@ -173,7 +176,8 @@ class Trial:
                 vote = -vote
             for arm in available[s]:
                 if arm == BASE:
-                    unique.setdefault((s, side, rep), offer)
+                    cfg = study.panel[i]
+                    unique.setdefault((s, side, cfg["delay"], cfg["stop"], cfg["target"]), offer)
                     submit("single", offer, arm, vote, {"axis": "vote"})
                 path = s, side, rep, arm, f.get("vote")
                 if path not in estimates:
@@ -287,6 +291,6 @@ class Trial:
                               complete=complete, stress3_bp=row["stress"],
                               per_decision_bp=row["net"]/self.observations if complete else None,
                               without_best_day_bp=without("day/"), without_best_pair_bp=without("pair/"))
-        return dict(primary=self.cfg["primary"], observations=self.observations,
+        return dict(primary=self.cfg["primary"], control_seed=self.seed, observations=self.observations,
                     diagnostics=rows, reasons=self.reasons, vs_blind=dict(self.deltas),
                     transitions=self.transitions, cost_bands=self.margins, drivers=dict(self.attribution))

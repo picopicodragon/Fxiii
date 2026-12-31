@@ -113,6 +113,15 @@ class DecisionTests(TestCase):
         self.assertGreater(scores.score(1,"a",facts)["lower"],0)
         self.assertEqual(scores.score(1,"a",dict(facts,cost="wide"))["lower"],-1)
 
+    def test_controls_and_ties_do_not_depend_on_candidate_sampler(self):
+        def trace(seed):
+            with patch.object(d.mt, "month_frames", side_effect=spread):
+                result = self.run_stage(seed=seed, decision=dict(primary="edge",days=3))
+            report = book.dynamic_review(result)["summary"]["phases"]["validation"]
+            self.assertEqual(report["decision"]["control_seed"], research.CONTROL_SEED)
+            return [r["choices"] for r in op.records(result/"decisions.jsonl.gz")]
+        self.assertEqual(trace(99),trace(101))
+
     def test_default_shadows_do_not_change_legacy_account(self):
         result = self.run_stage()
         phase = book.dynamic_review(result)["summary"]["phases"]["validation"]

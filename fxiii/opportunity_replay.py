@@ -235,7 +235,7 @@ class Research:
         self.primary=plan.get("decision",{}).get("primary","context")
         self.trial=None
         if "decision" in plan:
-            self.trial=decisions.Trial(plan["decision"],cfg["minimum"],self.fee,self.spec["seed"],
+            self.trial=decisions.Trial(plan["decision"],cfg["minimum"],self.fee,decisions.CONTROL_SEED,
                                        None if model is None else model["decision"])
 
     def decision(self,at,fs,valid):
