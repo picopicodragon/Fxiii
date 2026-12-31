@@ -171,6 +171,15 @@ def observation(tape, ctx, row, cfg, seen, stats, emit, final):
                 option("factor/"+axis, center, side, stop, path)
 
         t = sm.confirm(ctx, at, center, family, side, mark, fee, seen)
+        wait_bars = {"climax": 1, "failure": 1, "pullback": 3, "bottom": 3}.get(family, 0)
+        if t != at and wait_bars:
+            sec = mt.SECONDS[m.FRAMES[m.FRAMES.index(center)-1]]
+            until = t or at+sec*wait_bars
+            last = tape.times[tape.limit(index)-1]+60
+            if last < until:
+                stats["trial/"+name].update(total=1, missing=1, censored=1)
+                trials[name] = (None, None, None, None)
+                continue
         j = index if t == at else tape.next_open(index, t) if t else None
         new = changed = None
         if j is not None:

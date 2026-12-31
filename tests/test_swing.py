@@ -99,3 +99,19 @@ class SwingTests(unittest.TestCase):
         self.assertEqual(sm.confirm(ctx,120,"H4","drive",1,100,2,seen),120)
         self.assertIsNone(sm.confirm(ctx,180,"H4","drive",1,100,2,seen))
         self.assertEqual(sm.confirm(ctx,180,"H4","drive",-1,100,2,seen),180)
+
+    def test_late_confirmation_is_not_a_pass(self):
+        from unittest.mock import patch
+        tape = sm.Tape([bar(0), bar(1,102,98)])
+        tape.extend = False
+        frames = dict.fromkeys(m.FRAMES,frame())
+        frames["M5"] = None
+        path = m.Outcome(120,-102,"stop",0)
+        row = dict(at=0, fill=(60,100.,0), inputs=(100.,1.,1.,[("H4/bottom",1,2.,2.)]),
+                   frames=frames, outcomes={"1":path, "-1":path, "H4/bottom:double":path})
+        cfg = dict(fee=2., arms={"H4/bottom":"double"})
+        stats = defaultdict(Counter)
+        with patch.object(sm, "confirm", return_value=None):
+            sr.observation(tape, SimpleNamespace(typical=lambda *a,**kw: None), row, cfg, {},
+                           stats, None, False)
+        self.assertEqual(stats["trial/H4/bottom"],dict(total=1,missing=1,censored=1))
