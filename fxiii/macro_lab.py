@@ -168,6 +168,9 @@ def accumulate(stats,key,base,trial,trace,other,coverage):
     c=stats[key]
     c.update(compare(base,trial,trace,other))
     c.update(coverage)
+    for field,value in trial["counts"].items():
+        if field.startswith(("center_","timing_","phase_")):
+            c[field] += value
     if base["net"] is not None and trial["net"] is not None:
         c["max_episode_dd"]=max(c["max_episode_dd"],trial["dd"])
         c["base_max_episode_dd"]=max(c["base_max_episode_dd"],base["dd"])
@@ -255,7 +258,8 @@ def design(rounds,mode,offset,count,seeds,pair=None):
     else:
         names=list(FUTURE if mode=="diagnostic" else CAUSAL)
     policies=[r.name for r in study.pol.designs(rounds) if r.name.startswith("search") or
-              r.name in ("full","macro_emphasis","conflict_wait","conflict_fade","no_size","no_exit")]
+              r.name in ("full","macro_emphasis","conflict_wait","conflict_fade","no_size","no_exit",
+                         "fixed_H4","fixed_D1","fixed_H1","no_timing")]
     policies+=list(p for p in analysis.ARMS if p not in policies)
     return dict(mode=mode,names=names,policies=policies,seeds=list(range(seeds)),pair=pair,
                 factorial=factors,arms=list(analysis.ARMS),min_weeks=analysis.MIN_WEEKS,

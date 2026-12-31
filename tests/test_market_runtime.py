@@ -33,7 +33,9 @@ def integrated(payload):
     ids = [payload["layer_three"]["id"]]
     if macro:
         ids.append(macro["id"])
-    assessment = dict(regime="unknown",**missing,
+    frames = payload["layer_three"]["facts"]["frames"]
+    assessment = dict(regime="unknown",**missing,center=payload["reference_center"],
+                      center_reason="fixture",timing="READY" if {"M1","M5","M15"} & frames.keys() else "UNKNOWN",
                       fundamental=dict(direction="BUY",confidence=.6) if payload["macro_features"] else missing,
                       technical=dict(direction="SELL",confidence=.7),
                       macro_weight=.4 if payload["macro_features"] else 0,weight_reason="test",
