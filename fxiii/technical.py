@@ -74,7 +74,9 @@ def carry(d):
         # Never equate raw broker units, annual rates or a zero snapshot with paid cash.
         result = dict(raw_long=buy, raw_short=sell, swap_type=kind, settlement_verified=False)
         if kind==0 and (buy or sell):
-            result.update(quote_per_lot_day=[round(x*d["point"]*size,8) for x in (buy,sell)])
+            amounts = [round(x*d["point"]*size,8) for x in (buy,sell)]
+            if all(finite(x) for x in amounts):
+                result.update(quote_per_lot_day=amounts)
         return result
     except (KeyError, ValueError, TypeError, OverflowError):
         return None

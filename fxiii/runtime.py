@@ -51,6 +51,7 @@ class Runtime:
         self.macro = public_macro.Archive(self.root)
         self.macro_health = "unavailable"
         self.l1_state = {}
+        self.reviewed_macro = {}
         self.ledger=ResearchLedger(self.root/"mesh.sqlite3")
         self.journal=Journal(self.root/"journal.sqlite3")
         self.market_path=self.root/"market-observations.sqlite3"
@@ -225,6 +226,8 @@ class Runtime:
         if feed["expected_session"] == "open" and not self.journal.emergency():
             for s, (_, data) in claimed.items():
                 rel = (data["strength"] or {}).get("H1", {}).get("excluding_target_bp")
+                if data["macro"] and self.reviewed_macro.get(s)!=data["macro"]["id"]:
+                    self.review_queue.pending[s]["fundamental"] = clock()
                 for event in data["changes"]:
                     self.review_queue.pending[s][event] = clock()
                 if started-getattr(self,"last_review",{}).get(s,0)>7200:
@@ -278,6 +281,8 @@ class Runtime:
                     self.journal.use(u,clock());usage_logged=True;out.validate(obs,clock())
                     if getattr(analyst,"detail",None):
                         context["layer_one"]=analyst.detail
+                        if d["macro"]:
+                            self.reviewed_macro[s]=d["macro"]["id"]
                     self.journal.decision("L1",{**asdict(out),"layer_one":context.get("layer_one")},clock())
                     panel.submit(provider1,"L1",obs,d["evidence"],out.direction)
                     decision=select(obs,out,self.ledger,AISelector(provider2) if provider2 else None,settings2 or ModelSettings("disabled",60),self.journal,clock,exploratory=exploratory,strength=d["strength"],ticks=d["ticks"],research_context=context)

@@ -230,7 +230,9 @@ class Archive:
             releases = rows("release",now-72*3600,now)[:8]
             stamp_at = status.get("calendar",{}).get("success")
             events = None if not stamp_at or now-stamp_at>86400 else [
-                x for x in rows("calendar",now,now+86400)[::-1] if x["observed"]==stamp_at][:5]
+                json.loads(r[0]) for r in db.execute(
+                    "SELECT data FROM items WHERE kind='calendar' AND seen=? AND at>? AND at<=? ORDER BY at LIMIT 5",
+                    (stamp_at,now,now+86400))]
         unique = {}
         for row in sorted(news, key=lambda x:not x["official"]):
             unique.setdefault(row["key"],row)

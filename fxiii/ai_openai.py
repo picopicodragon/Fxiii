@@ -33,14 +33,6 @@ def https_response(body,api_key):
 class Provider:
     def __init__(self,ledger,policy,clock,*,network_enabled=False,transport=https_response):
         self.ledger=ledger;self.policy=policy;self.clock=clock;self.network_enabled=network_enabled;self.transport=transport
-    def call(self,layer,operation,settings,payload,schema):
-        require(self.network_enabled is True and settings.enabled is True,"provider_disabled")
-        require(re.fullmatch(r"[A-Za-z0-9._:-]{1,100}",settings.model) is not None,"invalid_model")
-        key=os.environ.get("OPENAI_API_KEY")
-        require(bool(key),"api_key_missing")
-        body=self.body(settings,operation,payload,schema)
-        return self.send(key,body,layer,operation,settings)
-
     def bound(self,settings,operation,payload,schema):
         return len(canonical(self.body(settings,operation,payload,schema)).encode("utf-8"))+512
 
@@ -53,7 +45,12 @@ class Provider:
             body["reasoning"] = {"effort": self.effort}
         return body
 
-    def send(self,key,body,layer,operation,settings):
+    def call(self,layer,operation,settings,payload,schema):
+        require(self.network_enabled is True and settings.enabled is True,"provider_disabled")
+        require(re.fullmatch(r"[A-Za-z0-9._:-]{1,100}",settings.model) is not None,"invalid_model")
+        key=os.environ.get("OPENAI_API_KEY")
+        require(bool(key),"api_key_missing")
+        body=self.body(settings,operation,payload,schema)
         # Serialized input bytes plus a margin is a conservative estimate, not a provider-guaranteed token ceiling.
         bound=len(canonical(body).encode("utf-8"))+512
         ident=self.ledger.reserve(layer,operation,settings.model,settings.interval_seconds,self.policy,self.clock(),bound)
@@ -89,7 +86,7 @@ class Analyst:
         key=next((k for k in self.evidence if k.startswith("L1:")),None)
         if key:
             from . import layer_one
-            payload=layer_one.technical_request(self.provider,settings,obs,self.evidence,key,extra)
+            payload=layer_one.technical_request(self.provider,settings,obs,self.evidence,key)
             self.provider.journal.decision("L1_REQUEST",payload,self.provider.clock())
             result,usage=self.provider.call("L1","outlook",settings,payload,layer_one.PAIR)
             require(key in result["evidence_ids"] and set(result["evidence_ids"])<=set(payload["evidence"]),
