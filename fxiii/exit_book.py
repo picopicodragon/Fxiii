@@ -24,11 +24,15 @@ EXITS = ("PROTECT", "ATR_BRACKET", "BARRIER", *trailing.VARIANTS,
          "UNIVERSE_THESIS","VOLUME_THESIS","ROLLOVER","RRL_EXIT")
 
 
+# Explicit research-only arm. Keep the default legacy menu stable.
+SWITCH = "EARLY_SWITCH"
+
+
 def catalogue(names):
     if not isinstance(names,(tuple,list)) or not names:
         raise ValueError("exit_set")
     canonical = tuple(dict.fromkeys(ALIASES.get(n,n) for n in names))
-    if not set(canonical)<=set(EXITS):
+    if not set(canonical)<=set((*EXITS,SWITCH)):
         raise ValueError("unknown_exit")
     return canonical
 
@@ -114,6 +118,7 @@ class Position:
     entry_delay: int = 0
     gap_minutes: int = 0
     adverse_bp: float | None = None
+    branch: str | None = None
 
     def __post_init__(self):
         self.arm=catalogue([self.arm])[0]
@@ -141,6 +146,7 @@ class Position:
         else:
             self.part_at=at
         return dict(at=at,reason=reason,fraction=fraction,remaining=self.remaining,
+                    **({"branch":self.branch} if self.arm==SWITCH else {}),
                     bp=net*fraction,closed=bool(self.reason),peak=self.peak,mae=self.trough)
 
     def bar(self, at, o, h, l, close, ctx, *, gap=0):
@@ -204,6 +210,14 @@ class Position:
         observed(ctx,at-1)
         if any(ctx.get(k) is None for k in required(a) if k not in ("edge","rollover")):
             raise ValueError("exit_evidence")
+        if a == SWITCH:
+            # Protective stop above always has priority. At first confirmed
+            # half-ATR gain lock the branch once, with no retroactive fills.
+            if self.branch is None:
+                if move < .5*atr:
+                    return None
+                self.branch = "TR-20" if move >= atr else "PRE-BE"
+            a = self.branch
         if a in trailing.VARIANTS or a in native.PRE_VARIANTS or a in native.THESIS_VARIANTS:
             direction="BUY" if side==1 else "SELL"
             args=(direction,self.entry,self.entry-side*self.stop,self.entry+side*self.target,close)

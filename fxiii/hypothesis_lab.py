@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from . import decision_research as decisions
 from . import codex_research as book, dynamic_l2 as d, exit_book, opportunity_replay as replay
 
 
@@ -80,7 +81,7 @@ def evidence(plan, report):
     v = report["summary"]["phases"]["validation"]
     data = {"counts": v["counts"], "limitations": report["challenges"]}
     for name in ("distinct", "selection", "methods", "gap_audit", "vs_bracket",
-                 "positive_capture", "missed_positive_paths", "completion"):
+                 "positive_capture", "missed_positive_paths", "completion", "decision"):
         if v.get(name) is not None:
             data[name] = v[name]
     for arm, stats in v["by_exit"].items():
@@ -147,6 +148,73 @@ def history(events):
     return {item["id"]: item for obj in events.values() if obj["kind"] == "batch" for item in obj["items"]}
 
 
+FAMILIES = ("strategy", "meta", "decision")
+
+
+def family_of(design):
+    """Explicit annotation wins. Old research notes are never rewritten."""
+    if "family" in design:
+        return design["family"]
+    patch = design.get("patch", {})
+    if "decision" in patch or "minimum" in patch:
+        return "decision"
+    if "rules" in patch or design["category"] in ("meta", "missed"):
+        return "meta"
+    return "strategy"
+
+
+def classify(home, request):
+    """Annotate existing research without replacing a signed design or authoring a trial."""
+    fields(request, ("batch", "families", "reason"))
+    strings([request["reason"]])
+    original = event(home, request["batch"], "batch")
+    fields(request["families"], {item["id"] for item in original["items"]})
+    if any(value not in FAMILIES for value in request["families"].values()):
+        raise ValueError("family")
+    return save(home, dict(request, kind="classification", **SAFE))
+
+
+def tracks(events):
+    grouped = {name: {} for name in FAMILIES}
+    annotations = {}
+    for event_id, item in events.items():
+        if item["kind"] == "classification":
+            for ident, family in item["families"].items():
+                annotations[ident] = family, event_id
+    for ident, item in history(events).items():
+        kind, source = annotations.get(ident, (family_of(item["design"]), None))
+        grouped[kind][ident] = dict(generation=item["generation"], parents=item["design"]["parents"],
+                                    classification=source, inferred=not source and "family" not in item["design"], reviews=[])
+    for event_id, event in events.items():
+        if event["kind"] == "review":
+            for ident, finding in event["findings"].items():
+                for group in grouped.values():
+                    if ident in group:
+                        group[ident]["reviews"].append(dict(event=event_id, **finding))
+    return grouped
+
+
+def alternatives(plan, packet):
+    if replay.BASE not in packet["exits"]:
+        return
+    for name in ("edge", "paired", "recent", "confirm"):
+        yield "meta", ["counts"], dict(decision=dict(primary=name))
+    # Remove one source of information at a time. A matching full model
+    # must be present in the experiment for interpreting these contrasts.
+    for axis in decisions.AXES:
+        omitted = {axis}
+        if axis in ("cost", "volume"):
+            omitted.add("cost_volume")
+        yield "refute", ["counts"], dict(decision=dict(
+            primary="edge", axes=[k for k in decisions.AXES if k not in omitted]))
+    if exit_book.SWITCH not in packet["exits"]:
+        yield "exit", ["counts"], dict(exits=packet["exits"]+[exit_book.SWITCH])
+    for axis, value in (("target", 3), ("stop", 2), ("delay", 6)):
+        edits = [{"id": i, "set": {axis: value}} for i, x in plan["candidates"] if x[axis] != value]
+        if edits:
+            yield "derive", ["counts"], dict(edits=edits)
+
+
 def brief_packet(plan, report):
     source = report["summary"]["plan"]
     data = evidence(plan, report)
@@ -158,6 +226,8 @@ def brief_packet(plan, report):
                   candidates=plan["candidates"], exits=plan["exits"], rules=meta["rules"],
                   costs=dict(fee=plan["fee"], switch=meta["switch_bp"], slippage=meta["slippage_bp"]),
                   minimum=meta["minimum"])
+    if "decision" in plan:
+        packet["decision"] = plan["decision"]
     return packet
 
 
@@ -185,6 +255,7 @@ def starting_points(packet, plan):
         if name.startswith("exit/") and name[5:] != replay.BASE and name[5:] in packet["exits"]:
             directions.append(("exit", [name], dict(exits=[replay.BASE, name[5:]])))
             break
+    directions.extend(alternatives(plan, packet))
     seen = {signature(plan, control(plan))}
     for category, references, patch in directions:
         try:
@@ -193,25 +264,31 @@ def starting_points(packet, plan):
             continue
         if ident not in seen:
             seen.add(ident)
-            yield dict.fromkeys(TEXT, "") | dict(category=category, references=references,
+            family = family_of(dict(category=category, patch=patch))
+            yield dict.fromkeys(TEXT, "") | dict(family=family, category=category, references=references,
                 layers=dict.fromkeys(LAYERS, ""), parents=[], patch=patch)
 
 
-def brief(home, source):
+def brief(home, source, family=None):
     plan, report = archive(home, source)
     packet = brief_packet(plan, report)
     data = packet["evidence"]
     panel = dict(plan["candidates"])
     events = registry(home)
+    drafts = [p for p in starting_points(packet, plan) if family is None or p["family"] == family]
     return dict(packet, fingerprint=digest(packet), questions=QUESTIONS, prompts=list(seeds(plan, data)),
+                tracks=tracks(events), families=FAMILIES,
+                research=["strategy は入口・方向・出口の売買ロジックを比較する。",
+                          "meta は戦略の適用局面、停止・再開、配分を比較する。",
+                          "decision は判断材料を一つずつ外し、順位付け、無作為、見送り時の次点を比較する。"],
                 assignment=["Codexは根拠を引用し三階層の機序、予測、反例、棄却条件を案ごとに記述する。",
                             "目安は20～30案。重複案を増やさず、対立案と各層を一つずつ戻した対照を含める。",
                             "候補外と見送り、費用と欠測、未決済の両面を調べる。決済数を目標にしない。",
                             "再利用した期間は探索専用。新しい計算を開始せず、登録と実行を分ける。"],
                 draft=dict(source=source, fingerprint=digest(packet), reserve_from="", additional_used=[],
-                           proposals=list(starting_points(packet, plan))),
+                           proposals=drafts),
                 axes={k: v for k, v in grid_for(panel).items() if k != "end"},
-                available_exits=exit_book.EXITS, history=history(events),
+                available_exits=(*exit_book.EXITS, exit_book.SWITCH), history=history(events),
                 reviews={k: v for k, v in events.items() if v["kind"] == "review"},
                 notebook=book.notebook(home/"codex"), **SAFE)
 
@@ -224,7 +301,7 @@ def control(plan):
 
 def variant(plan, patch):
     """No author-controlled periods, labels, cost model, sizing limits or executable code."""
-    fields(patch, (), ("edits", "rules", "minimum", "exits"))
+    fields(patch, (), ("edits", "rules", "minimum", "exits", "decision"))
     spec = control(plan)
     panel = dict(plan["candidates"])
     grid = grid_for(panel)
@@ -274,6 +351,8 @@ def variant(plan, patch):
         if list(exit_book.catalogue(names)) != names or replay.BASE not in names:
             raise ValueError("canonical_exits_with_control")
         spec["exits"] = sorted(names)
+    if "decision" in patch or "decision" in spec:
+        spec["decision"] = decisions.options(patch.get("decision", spec.get("decision")), spec["exits"])
     return spec
 
 
@@ -282,7 +361,12 @@ def signature(plan, spec):
     cfg = d.meta_policy.options(spec.get("meta", {}), spec["ids"])
     def identity(i):
         return digest(dict(d.c.config(grid, i), end=None))
-    return digest(dict(panel=sorted(map(identity, spec["ids"])), exits=sorted(spec["exits"]),
+    extra = {}
+    if "decision" in spec:
+        normalized = decisions.options(spec["decision"], spec["exits"])
+        if normalized != decisions.options({"primary":"context"}, spec["exits"]):
+            extra["decision"] = normalized
+    return digest(dict(panel=sorted(map(identity, spec["ids"])), exits=sorted(spec["exits"]), **extra,
                        minimum=cfg["minimum"], rules=sorted(digest(dict(r, id=identity(r["id"])))
                                                             for r in cfg["rules"])))
 
@@ -312,7 +396,9 @@ def register(home, request):
     items = []
     seen = {signature(plan, control(plan))}
     for p in proposals:
-        fields(p, (*TEXT, "category", "layers", "references", "parents"), ("patch", "development"))
+        fields(p, (*TEXT, "category", "layers", "references", "parents"), ("patch", "development", "family"))
+        if family_of(p) not in FAMILIES:
+            raise ValueError("family")
         strings(p[k] for k in TEXT)
         fields(p["layers"], LAYERS)
         strings(p["layers"].values())
@@ -330,7 +416,7 @@ def register(home, request):
             raise ValueError("one_design")
         if "patch" in p:
             identity = signature(plan, variant(plan, p["patch"]))
-            level = 2 if "rules" in p["patch"] else 1
+            level = 2 if {"rules", "decision"} & p["patch"].keys() else 1
         else:
             fields(p["development"], ("logic", "observations", "tests"))
             strings(p["development"].values())
@@ -340,7 +426,7 @@ def register(home, request):
             raise ValueError("duplicate_or_control")
         seen.add(identity)
         generation = 1 + max((known[i]["generation"] for i in parents), default=0)
-        item = dict(design=p, signature=identity, level=level, generation=generation,
+        item = dict(design=p, family=family_of(p), signature=identity, level=level, generation=generation,
                     used=used, source=source, fingerprint=request["fingerprint"], reserve_from=reserve)
         items.append(dict(item, id=digest(item)))
     batch = dict(kind="batch", source=source, fingerprint=request["fingerprint"],
@@ -364,6 +450,8 @@ def prepare(home, batch_id, *, verify=None):
     parent = plan["spec"]["hypothesis"]
     original = next(n["fields"] for n in notes if n["id"] == parent and n["kind"] == "hypothesis")
     jobs = {"control": control(plan)}
+    if any("decision" in i["design"].get("patch", {}) for i in batch["items"]):
+        jobs["control"].setdefault("decision", decisions.options({"primary": "context"}, plan["exits"]))
     pending = []
     for item in batch["items"]:
         ident, design = item["id"], item["design"]
@@ -397,7 +485,10 @@ def prepare(home, batch_id, *, verify=None):
                 raise ValueError("changed_plan")
         return verify
     plans = {name: d.seal(spec, home) for name, spec in jobs.items()}
-    return save(home, dict(kind="prepared", batch=batch_id, plans=plans, pending=pending, **SAFE))
+    groups = tracks(registry(home))
+    families = {i: kind for kind, members in groups.items() for i in members if i in plans or i in pending}
+    return save(home, dict(kind="prepared", batch=batch_id, plans=plans, pending=pending,
+                           families=families, **SAFE))
 
 
 def checked(home, ident):
@@ -418,6 +509,7 @@ def run_batch(home, ident, workers):
 def compare(home, ident):
     prepared = checked(home, ident)
     rows = {}
+    families = prepared.get("families", {})
     for name, source in prepared["plans"].items():
         plan, report = archive(home, source)
         if plan["version"] != replay.VERSION or not report["account"]:
@@ -428,6 +520,10 @@ def compare(home, ident):
                           comparable=account["eligible_for_comparison"], metrics=account["account"],
                           distinct=phase["distinct"], methods=phase["methods"], paired=phase["vs_bracket"],
                           completion=phase["completion"], challenges=report["challenges"])
+        if "decision" in phase:
+            rows[name]["decision"] = phase["decision"]
+        if name in families:
+            rows[name]["family"] = families[name]
     control_row = rows["control"]
     for name, row in rows.items():
         if name != "control":
@@ -456,15 +552,20 @@ def main():
     action = cli.add_mutually_exclusive_group(required=True)
     for name in ("brief", "prepare", "compare", "run-batch", "show"):
         action.add_argument("--"+name)
-    for name in ("register", "review"):
+    for name in ("register", "review", "classify"):
         action.add_argument("--"+name, type=Path)
     cli.add_argument("--workers", type=int, choices=(1, 2, 3))
+    cli.add_argument("--family", choices=FAMILIES)
     args = cli.parse_args()
     home = d.c.HOME
     if args.workers and args.run_batch is None:
         cli.error("--workers requires --run-batch")
+    if args.family and args.brief is None:
+        cli.error("--family requires --brief")
     if args.brief is not None:
-        output = brief(home, args.brief)
+        output = brief(home, args.brief, args.family)
+    elif args.classify:
+        output = classify(home, book.read(args.classify))
     elif args.register:
         output = register(home, book.read(args.register))
     elif args.prepare is not None:
