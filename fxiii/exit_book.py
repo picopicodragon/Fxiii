@@ -110,6 +110,10 @@ class Position:
     reason: str | None = None
     last: int = field(init=False)
     decision: int | None = None
+    window_gaps: int = 0
+    entry_delay: int = 0
+    gap_minutes: int = 0
+    adverse_bp: float | None = None
 
     def __post_init__(self):
         self.arm=catalogue([self.arm])[0]
@@ -139,7 +143,7 @@ class Position:
         return dict(at=at,reason=reason,fraction=fraction,remaining=self.remaining,
                     bp=net*fraction,closed=bool(self.reason),peak=self.peak,mae=self.trough)
 
-    def bar(self, at, o, h, l, close, ctx):
+    def bar(self, at, o, h, l, close, ctx, *, gap=0):
         """One completed M1. Protective barrier first, moving exits on observed close."""
         if (self.reason or at<=self.last or not all(isfinite(x) for x in (o,h,l,close))
                 or not 0<l<=min(o,close)<=max(o,close)<=h):
@@ -177,6 +181,11 @@ class Position:
         move=side*(close-self.entry)*unit
         if stop<=0:
             raise ValueError("cost_exceeds_stop")
+        if gap:
+            self.gap_minutes+=gap
+            if self.adverse_bp is None:
+                # Separate sensitivity only. Preserve preceding partial realizations.
+                self.adverse_bp=self.realized+self.remaining*(min(-stop,opening)-self.cost)
         cause=None
         if worst<=-stop+1e-9:
             move=min(-stop,opening)

@@ -72,6 +72,7 @@ def locked(spec,home):
     panel,names,cfg,evidence,aliases=inputs(spec,home)
     return dict(spec=spec,code=fingerprint(),version=VERSION,fee=d.sw.FEE,
                 initial=d.c.t.INITIAL,limits=d.c.t.cap.LIMITS,exits=names,aliases=aliases,
+                max_gap_minutes=mt.SHORT_GAP_MINUTES,
                 candidates=list(panel.items()),execution=False,dispatch=False)
 
 
@@ -169,6 +170,8 @@ def review(summary,settings):
         raise ValueError("continuous_archive")
     report=summary["phases"]["validation"]
     checks=["used_period","missing_swap"]
+    if report.get("gap_audit",{}).get("funded",{}).get("affected"):
+        checks.append("short_price_gaps")
     if not report["complete"]:
         checks.append("unresolved_or_censored")
     if not report["counts"].get("closed"):
@@ -178,4 +181,5 @@ def review(summary,settings):
     return dict(challenges=checks,closed=report["counts"].get("closed",0),
                 unresolved=report["counts"].get("unresolved",0),censored=len(report["censored"]),
                 by_exit=report["by_exit"],vs_bracket=report["vs_bracket"],
+                gap_audit=report.get("gap_audit",{}),
                 open_comparisons=report["open_comparisons"],execution=False,dispatch=False)

@@ -3,9 +3,46 @@ from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from math import sqrt, isfinite
 from statistics import fmean
+from functools import lru_cache
 import random
 
 from . import allocation, exit_book as law, market_feed, mt4_bars as mt, three_layer as t
+
+
+@lru_cache(maxsize=8192)
+def gap_minutes(first, end):
+    """Count missing tradable M1 intervals in [first, end). No fabricated bars."""
+    if first%60 or end%60 or end<first:
+        raise ValueError("minute_order")
+    if end-first+60>4*86400:
+        raise ValueError("price_gap")
+    n=0
+    for t0 in range(first,end,60):
+        if market_feed.expected_session(t0)=="open":
+            n+=1
+            if n>mt.SHORT_GAP_MINUTES:
+                raise ValueError("price_gap")
+    return n
+
+
+def fill_bar(rows, at, planned, lag):
+    """No fill inside a gap. A delayed entry cannot cross market close."""
+    prev=at-60*lag
+    for ms,op,_,_,_ in rows:
+        if ms<planned*1000:
+            prev=ms//1000+60
+            continue
+        if ms==planned*1000:
+            return planned,op
+        if ms%60000:
+            return None
+        minute=ms//1000
+        if (minute>=at+3600 or minute-prev>60*mt.SHORT_GAP_MINUTES or
+                any(market_feed.expected_session(t0)!="open"
+                    for t0 in range(planned,minute+60,60))):
+            return None
+        return minute,op
+    return None
 
 
 def observe(at, fs, learned):
@@ -18,7 +55,7 @@ def observe(at, fs, learned):
         out[s]=dict(at=at,votes=votes,frames=f.get("mt4",{}),relative=f["relative"],
                     regime=f["regime"],trend=t.sign(f["slow"]),atr=f["atr"],
                     price=f["price"],fx=f.get("fx"),fast=f["fast"],slow=f["slow"],
-                    volume=f.get("tick_ratios",{}))
+                    volume=f.get("tick_ratios",{}),window_gaps=f.get("window_gaps",0))
     return out
 
 
@@ -193,6 +230,7 @@ class Study:
         self.counts=Counter()
         self.results=defaultdict(Counter)
         self.paired=defaultdict(Counter)
+        self.gap_audit=defaultdict(Counter)
         self.cohorts={}
         self.mark_peak=t.INITIAL
         self.mark_dd=0.
@@ -227,11 +265,13 @@ class Study:
     def summary(self):
         live=[dict(id=o.i,symbol=o.symbol,side=o.side,arm=pos.arm,
                    funded=funded,opened=pos.opened,remaining=pos.remaining,
-                   partial_bp=pos.realized,peak=pos.peak,mark_bp=pos.prev)
+                   partial_bp=pos.realized,peak=pos.peak,mark_bp=pos.prev,
+                   gap_minutes=pos.gap_minutes,entry_delay=pos.entry_delay,
+                   window_gaps=pos.window_gaps,observed_until=pos.last)
               for o,pos,funded,gross in self.active]
         comparable=not self.blocked and not any(x["funded"] for x in live)
         return dict(account=self.account.report(),censored=live,counts=self.counts,
-                    by_exit=dict(self.results),complete=comparable,
+                    by_exit=dict(self.results),complete=comparable,gap_audit=dict(self.gap_audit),
                     vs_bracket=dict(self.paired),open_comparisons=len(self.cohorts),
                     marked_close_drawdown=self.mark_dd,
                     eligible_for_comparison=bool(comparable and self.counts["closed"]))
@@ -316,6 +356,18 @@ class Study:
         else:
             self.results[arm]["missing"]+=1
 
+    def audit_close(self,pos,funded,gross):
+        # Frozen trades, not re-sized alternative accounts. Never train on scenarios.
+        a=self.gap_audit["funded" if funded else pos.arm]
+        touched=bool(pos.entry_delay or pos.gap_minutes or pos.window_gaps)
+        adverse=pos.realized if pos.adverse_bp is None else min(pos.realized,pos.adverse_bp)
+        a.update(closed=1,affected=int(touched),strict_n=int(not touched),
+                 normal_bp=pos.realized,adverse_bp=adverse,
+                 strict_bp=0. if touched else pos.realized)
+        if funded:
+            a.update(normal_jpy=pos.realized*gross/10000,adverse_jpy=adverse*gross/10000,
+                     strict_jpy=0. if touched else pos.realized*gross/10000)
+
     def process(self,at,fs,rows,contexts,orders,learn=True):
         events=[]
         queue=[]
@@ -324,15 +376,22 @@ class Study:
         for o,name,funded,fee,lots in orders:
             start=at+60*(o.delay+self.cfg["latency"])
             s=o.symbol
-            entry=next((r[1] for r in rows.get(s,()) if r[0]==start*1000),None)
-            if entry is None:
-                self.missing(name,funded)
+            planned=start
+            fill=fill_bar(rows.get(s,()),at,planned,fs[s].get("last_lag",0))
+            if fill is None:
+                closed=market_feed.expected_session(planned)!="open"
+                if closed and funded:
+                    self.counts["closed_session"]+=1
+                else:
+                    self.missing(name,funded)
                 if not funded:
                     self.compare(at,name,None)
-                    if learn:
+                    if learn and not closed:
                         self.memory.unresolved[o.cell(),name]+=1
-                events.append(dict(status="missing_entry",arm=name,id=o.i,funded=funded))
+                events.append(dict(status="missing_entry",scheduled=planned,closed_session=closed,
+                                   arm=name,id=o.i,funded=funded))
                 continue
+            start,entry=fill
             x=self.panel[o.i]
             f=fs[s]
             if funded:
@@ -346,11 +405,19 @@ class Study:
             pos=law.Position(s,o.side,entry,start,f["atr"],x["stop"]*f["atr"],
                              x["target"]*f["atr"],fee,name,contexts[s],lots)
             pos.decision=at
+            pos.entry_delay=(start-planned)//60
+            pos.window_gaps=f.get("window_gaps",0)
+            audit=self.gap_audit["funded" if funded else name]
+            if pos.entry_delay:
+                audit.update(delayed_entries=1,delay_minutes=pos.entry_delay)
+            if pos.window_gaps:
+                audit["partial_window"]+=1
             gross=lots*allocation.PAPER.size*entry*f["fx"]
             if funded:
                 self.account.max_lev=max(self.account.max_lev,gross/self.account.equity)
             self.active.append((o,pos,funded,gross))
             events.append(dict(status="entry",at=start,price=entry,arm=name,id=o.i,
+                               scheduled=planned,entry_delay=pos.entry_delay,window_gaps=pos.window_gaps,
                                symbol=s,side=o.side,funded=funded,lots=lots,fee=fee))
         for o,pos,funded,gross in self.active:
             s=o.symbol
@@ -361,11 +428,17 @@ class Study:
                         continue
                     if minute>=at+3600 or minute<pos.last:
                         raise ValueError("minute_order")
-                    if minute!=pos.last and not market_feed.gap_ok(pos.last-60,minute,60,0):
-                        raise ValueError("price_gap")
-                    ev=pos.bar(minute+60,op,hi,lo,cl,contexts.get(s,{"at":at}))
+                    if ms%60000:
+                        raise ValueError("minute_order")
+                    gap=gap_minutes(pos.last,minute) if minute!=pos.last else 0
+                    if gap:
+                        self.gap_audit["funded" if funded else pos.arm].update(
+                            resumed=1,missing_minutes=gap)
+                    ev=pos.bar(minute+60,op,hi,lo,cl,contexts.get(s,{"at":at}),gap=gap)
                     if ev:
                         events.append(dict(ev,id=o.i,arm=pos.arm,funded=funded,
+                                           gap_minutes=pos.gap_minutes,entry_delay=pos.entry_delay,
+                                           window_gaps=pos.window_gaps,
                                            symbol=s,opened=pos.opened))
                         if funded:
                             b=self.account
@@ -383,9 +456,9 @@ class Study:
                         self.mark_dd=max(self.mark_dd,1-marked/self.mark_peak)
                     if pos.reason:
                         break
-                if not pos.reason and pos.last<at+3600 and not market_feed.gap_ok(
-                        pos.last-60,at+3600,60,0):
-                    raise ValueError("price_gap")
+                if not pos.reason and pos.last<at+3600:
+                    # Do not advance pos.last: the next hour must count the entire gap.
+                    gap_minutes(pos.last,at+3600)
             except ValueError as error:
                 self.missing(pos.arm,funded)
                 if not funded:
@@ -397,7 +470,9 @@ class Study:
                 continue
             if not pos.reason:
                 queue.append((o,pos,funded,gross))
-            elif funded:
+                continue
+            self.audit_close(pos,funded,gross)
+            if funded:
                 self.counts["closed"]+=1
                 self.counts["closed_"+pos.reason]+=1
             else:

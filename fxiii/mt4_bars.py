@@ -240,6 +240,24 @@ def period_range(period):
             int(datetime(y+int(m==12),m%12+1,1,tzinfo=timezone.utc).timestamp()))
 
 
+# Dynamic paper replay only. Other consumers retain the original strict clock.
+SHORT_GAP_MINUTES=5
+
+
+def research_window(hours,at,symbol):
+    """Use 60 genuine observations in the last 65 minutes, never any future bar."""
+    rows=hours[at-3600][symbol]
+    if len(rows)<60:
+        if len(rows)<60-SHORT_GAP_MINUTES:
+            return []
+        rows=hours.get(at-7200,{}).get(symbol,[])[len(rows)-60:]+rows
+    if (len(rows)!=60 or rows[0][0]<(at-(60+SHORT_GAP_MINUTES)*60)*1000
+            or rows[-1][0]>=at*1000 or any(r[0]%60000 for r in rows)
+            or any(a[0]>=b[0] for a,b in zip(rows,rows[1:]))):
+        return []
+    return rows
+
+
 def month_frames(key,period,volume_key=None,scope="exact",symbols=None,evidence_only=False):
     from . import strategy_lab as lab
     meta=manifest(key)
@@ -267,7 +285,8 @@ def month_frames(key,period,volume_key=None,scope="exact",symbols=None,evidence_
                 for tf,sec in SECONDS.items():
                     volume[tf]=hv.values(db,tf,start-32*sec-4*DAY,stop,scope)
             for t,closed,o,h,l,c in db.execute(
-                    "SELECT t,closed,o,h,l,c FROM M1 WHERE t>=? AND t<? ORDER BY t",(start-3600,stop)):
+                    "SELECT t,closed,o,h,l,c FROM M1 WHERE t>=? AND t<? ORDER BY t",
+                    (start-3600-(60*SHORT_GAP_MINUTES if evidence_only else 0),stop)):
                 at=closed-60
                 hours.setdefault(at//3600*3600,{}).setdefault(symbol,[]).append((at*1000,o,h,l,c))
             for at in range(utc_time(start),utc_time(stop),3600):
@@ -289,9 +308,14 @@ def month_frames(key,period,volume_key=None,scope="exact",symbols=None,evidence_
     frames=[]
     for at,views in sorted(evidence.items()):
         before=hours[at-3600]
-        fs=lab.t.factors({s:before[s] for s in views})
+        if evidence_only:
+            before={s:research_window(hours,at,s) for s in views}
+        fs=lab.t.factors({s:before[s] for s in views},observed_window=evidence_only)
         for s,f in fs.items():
             lab.signals(before[s],f)
+            if evidence_only:
+                f["window_gaps"]=(at-before[s][0][0]//1000)//60-60
+                f["last_lag"]=(at-before[s][-1][0]//1000)//60-1
             f["mt4"]=views[s]
             if plan:
                 f["tick_ratios"]=activity.get((at,s),{})
