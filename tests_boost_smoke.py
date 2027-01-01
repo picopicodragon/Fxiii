@@ -18,3 +18,5 @@ if __name__=="__main__":
 
     from tests_activity_smoke import smoke
     smoke()
+    from tests_joint_smoke import smoke as joint_smoke
+    joint_smoke()
