@@ -63,6 +63,17 @@ function renderDiscovery(d){
 }
 function renderSkips(){
  const live=state.forward;
+ const notify=state.notifications;
+ const notificationLabels={forward:"Gmail 観測",research:"Gmail 研究",positions:"LINE 確認済み建玉"};
+ const delivery={accepted:"受理",unknown:"結果不明",failed:"失敗",temporary:"一時停止",blocked:"送信保留",quota:"上限",wrong_bot:"送信元不一致"};
+ const channels=(notify?.enabled || []).map(k=>notificationLabels[k]).filter(Boolean);
+ const noticeView=$("notifications");
+ if (noticeView) noticeView.textContent=!notify || notify.unavailable ? "通知状態の取得待ち" : !channels.length ? "通知無効" :
+   ["通知 "+channels.join("・"), Date.now()/1000-(notify.worker_at||0)<180 ? "監視中" : "監視更新待ち",
+    ...Object.entries(notify.last||{}).filter(([,r])=>r).map(([k,r])=>
+      (k==="mail"?"Gmail":"LINE")+" "+(delivery[r.status]||"未確認")+" "+new Date(r.sent*1000).toLocaleString("ja-JP")),
+    "待機 "+(notify.events?.pending||0), "結果不明 "+(notify.events?.unknown||0),
+    (notify.errors||[]).length?"読取エラー":""].filter(Boolean).join(" ／ ");
  const scan=live?.mesh_search;
  const phases={waiting:"経路の蓄積待ち",error:"探索停止",search:"広域探索中",tracking:"前向き検証待ち・集計中"};
  $("search-counts").textContent=scan ? [phases[scan.state], "探索 "+number(scan.screened),

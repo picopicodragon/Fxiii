@@ -142,6 +142,8 @@ def main():
     args = parser.parse_args()
     require(0 < args.spread_cap_pips <= 10, "invalid_spread")
     root = runtime_home()
+    from .notifications import ensure
+    ensure(root)
     runtime = Runtime(root)
     provider = ResearchProvider(root, runtime) if args.research_ai else None
     with make_server(root) as server:

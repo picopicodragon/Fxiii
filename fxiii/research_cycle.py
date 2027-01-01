@@ -330,6 +330,9 @@ def main():
             sub.add_argument("file",type=Path)
     args = parser.parse_args()
     cmd, home = args.cmd,args.home
+    if cmd in ("run","resume","review","pause","abort"):
+        from . import notifications
+        notifications.ensure(notifications.home())
     payload = None
     if cmd == "init":
         init(home,args.root,args.first)
