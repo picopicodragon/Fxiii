@@ -87,7 +87,12 @@ def make_server(root,port=8766,archive=None,derived_registry=None):
                     if status.exists():
                         snapshot = json.loads(status.read_text(encoding="utf-8"))
                         forward = {k:snapshot.get(k) for k in ("at","model","roles","cycles","failures","ai_failure","quotes_recorded","currency","abstention","discovery","tick_volume","sampling","mesh_search","research_link")}
-                    return self.data({"mode":"research_only","dispatch":False,"account":None,"risk":"not_connected",
+                    from .notification_queue import status as notice_status
+                    try:
+                        notices = notice_status(root)
+                    except Exception:
+                        notices = {"unavailable":True}
+                    return self.data({"notifications":notices,"mode":"research_only","dispatch":False,"account":None,"risk":"not_connected",
                         "three_layer":replay,"selection_evaluation":evaluation,"forward":forward,
                         "catalog":cat,"legacy_mapping":native_mapping(),"research":report,"derived_registry":derived,"journal":j.view(),"settings":read_settings(),"archive":archived,"archive_partitions":choices,"budget":budget.report(time.time())})
                 except (OSError,ValueError,KeyError,TypeError):return self.data({"error":"local_data_invalid","dispatch":False},500)

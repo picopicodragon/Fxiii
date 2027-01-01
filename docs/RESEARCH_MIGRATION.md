@@ -84,3 +84,6 @@ Windowsの `scripts/inspect-windows.ps1` は候補EAとプロセス、DB件数�
 
 ## v0.5.21 第1階層
 Fx_II 固定 e1fd145 の news、fundamental、multi_engine、multi_ai、monitor、indicators、quality_phase2、economic_calendar、ai_quality を照合。公式優先、時刻と出所、イベント判定、予測時間、反証と指標変化を採用。4ペア別の一括回答を9通貨の同時評価とペア別再評価に分離。既存の呼出間隔と予算を共用するため、開場前の専用API予約と独自課金は移植しない。既存のMT4読取範囲に限定し、MN1、口座情報・建玉、外部指数や未検証の換算値を補作しない。Dot #1の独立検証・費用・母数への留保を維持。
+
+## 2027-01-01 通知の移植
+固定e1fd145のnotification_policy、notification_environment、gmail_notify、gmail_heartbeat、line_notify、mail_detailsと通知仕様を参照。ユーザー設定、Gmail主体、確認済み建玉限定のLINE、警告優先、ダイジェスト、稼働連絡、受理不明の記録を採用。旧DB、認証値のコピー、旧プロセス、既存EAの発注経路は使用しない。観測から切り離し、Fxiiiの研究進捗通知を追加。非発注段階につき実建玉入力・発注異常の接続なし。LINEの不明時再送と手動テスト送信は重複・誤送信を避けるため移植せず、個別約定値や自由記述は通知対象外。
