@@ -7,7 +7,7 @@ import sqlite3
 
 from .contracts import require
 from .cycle_design import (CAP, FEATURES, OUTCOMES, SAFETY, SECONDS, digest, encode,
-                           evaluate, exact, narrative, slot, validate)
+                           evaluate, slot, validate)
 from .dynamic_l2 import digest_file
 
 DB = "correlation-cycles.sqlite3"
@@ -151,6 +151,10 @@ def register(home, root, config):
         info = upcoming(db)
         pinned = db.execute("SELECT manifest FROM settings").fetchone()[0]
         m = manifest(root,pinned)
+        if isinstance(config,dict) and "researcher" in config:
+            from .cycle_portfolio import profile
+            config = dict(config)
+            info["researcher"] = profile(config.pop("researcher"),"xhigh")
         plan = validate(config,history(db),info["blind"])
         for h in plan["hypotheses"]:
             d = h["design"]
@@ -308,12 +312,11 @@ def run(home, root, n, resume=False, limit=None):
 
 
 def review(home, n, note):
-    fields = "finding limitations counterexample next"
-    exact(note,fields)
-    narrative(note,fields)
+    from .cycle_portfolio import validate_review
     with transaction(home) as db:
         row = latest(db)
         require(row and row["number"] == n and row["state"] == "review", "review_state")
+        validate_review(row,note)
         db.execute("UPDATE rounds SET review=? WHERE number=?", (encode(note),n))
         change(db,n,"done",digest(note))
 
