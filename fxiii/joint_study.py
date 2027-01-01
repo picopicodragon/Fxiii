@@ -288,6 +288,6 @@ if __name__=="__main__":
     args = parser.parse_args()
     generate(args.root,args.dest,args.workers)
     from . import joint_panel
-    joint_panel.build(args.dest)
+    joint_panel.build(args.dest,args.workers)
     seal(args.dest)
     cat.verify(args.dest)

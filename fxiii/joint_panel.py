@@ -41,7 +41,7 @@ def flags(lower,middle,upper):
              same & up & turn & (lo.v<0),
              (hi.p==-p) & up & (lo.p==p) & (lo.v>0),
              (hi.p==-p) & (hi.v>0) & down & (lo.v<0),
-             same & (m.prev_p==-p) & (lo.p==p) & (lo.prev_v<0) & up,
+             same & (m.prev_p==-p) & (lo.p==p) & (lo.prev_v<0) & (lo.v>0),
              same & m.faster & up & lo.faster & (lo.p==p) & (hi.v>=0),
              same & ~m.faster & down & (lo.prev_p==p) & turn)
     return p*sum(x.astype("i2")<<j for j,x in enumerate(tests))
@@ -146,7 +146,8 @@ def panel(dest,src,pair,paths,totals):
                 **{f"future_{m}":int(np.isfinite(y[:,j]).sum()) for j,m in enumerate(cat.HORIZONS)})
 
 
-def build(dest):
+def build(dest,workers=1):
+    from concurrent.futures import ThreadPoolExecutor
     sources = defaultdict(lambda:defaultdict(dict))
     for p in sorted(dest.glob("*.bars.npy")):
         src,s,f = p.name.split(".")[0].split("_")
@@ -157,10 +158,13 @@ def build(dest):
         for t,cc in sorted(totals.items()):
             network.append(dict(source=src,at=t,**{s:cc[s][0]/cc[s][1] if s in cc else None
                                                     for s in cat.AREAS.values()}))
-        for pair,paths in pairs.items():
-            if "M15" in paths:
-                rows.append(panel(dest,src,pair,paths,totals))
-                print("panel",len(rows),src,pair,flush=True)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            tasks = [pool.submit(panel,dest,src,pair,paths,totals) for pair,paths in pairs.items()
+                     if "M15" in paths]
+            for task in tasks:
+                row = task.result()
+                rows.append(row)
+                print("panel",len(rows),src,row["symbol"],flush=True)
     table(dest/"panels.csv",rows)
     table(dest/"currencies.csv",network)
 
