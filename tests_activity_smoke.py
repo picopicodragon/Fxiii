@@ -74,6 +74,34 @@ def scenario(rising, paired=False):
         (src/"q.json").write_bytes(study.d.encode(dict(files=[["USDJPY","202401","fake",study.d.digest_file(path)]])))
         with (patch.object(study,"plan",return_value=cfg),patch.object(study.parent,"SHARDS",1),
               patch.object(study,"ProcessPoolExecutor",ThreadPoolExecutor)):
+            from fxiii import action_study as actions
+            # Reuse the parent archive and actual quote/feature construction.
+            fields = dict(claim="a",reason="b",counterexample="c",cost="d",metric="e",reject_if="f",
+                          train="2023-01-01/2023-02-01",validation="2024-01-01/2024-02-01")
+            note = study.book.append(home/"codex","hypothesis",fields)
+            with (patch.object(actions,"ProcessPoolExecutor",ThreadPoolExecutor),
+                  patch.object(study,"plan",return_value=dict(cfg,note=note))):
+                archive = Path("synthetic") if paired else None
+                scenario_name = "persistent" if not rising else None
+                key = actions.run(home,"p","q",note,2,1,archive=archive,scenario=scenario_name)
+                packet = actions.review(home,key)
+                assert packet["policy"]=="cash" and not packet["promotable"]
+                assert packet["source"]==("observed" if paired else "unavailable" if rising else "simulated")
+                output = home/"action-study"/key/"result"
+                result = study.book.read(output/"summary.json")["reports"]["validation"]
+                assert result["shadow"]["arm/now"]["entries"]==2
+                assert result["counts"]["alternatives"]>2
+                if paired:
+                    assert not result["counts"]["missing_macro"]
+                if rising and not paired:
+                    assert result["counts"]["missing_macro"]==result["counts"]["alternatives"]
+                (output/"choice.json").write_text("{}")
+                try:
+                    actions.review(home,key)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("changed tuning choice")
             key = study.run(home,"p","q","n",2,1)
             result = study.review(home,key)
             assert result["phases"]["validation"]["episodes"]==1
