@@ -19,6 +19,8 @@ class Pulse(NamedTuple):
     ratio: float | None = None
     pivot: int | None = None
     bucket: int | None = None
+    h4_order: str = "missing"
+    m15_order: str = "missing"
 
 
 def closed(rows, at, minutes):
@@ -30,6 +32,36 @@ def closed(rows, at, minutes):
     return rows[end-minutes:end]
 
 
+def turn(a,b,c):
+    return int(b>max(a,c))-int(b<min(a,c))
+
+
+def order(prices,counts):
+    """Compare confirmation times, never backdate a turn to the middle candle."""
+    def recent(values):
+        for i in (2,1,0):
+            sign = turn(*values[i:i+3])
+            if sign:
+                return i,sign
+        return None,0
+
+    price,p = recent(prices)
+    volume,v = recent(counts)
+    if price is None or volume is None:
+        return "volume_only" if v else "price_only" if p else "neither"
+    label = "simultaneous" if price==volume else "volume_first" if volume<price else "price_first"
+    return f"{label}/{p}/{v}"
+
+
+def sequence(rows,at,n):
+    part = closed(rows,at,5*n)
+    if part is None:
+        return "missing"
+    prices = part["bc"][n-1::n]
+    counts = [int(part["n"][i:i+n].sum()) for i in range(0,5*n,n)]
+    return order(prices,counts)
+
+
 def pulse(rows, at, cache, symbol):
     # Both H1 and its terminal M15 are locked at the same completed H1.
     hour = at//3600*3600
@@ -37,11 +69,11 @@ def pulse(rows, at, cache, symbol):
     key = (symbol, boundary)
     if key not in cache:
         part = closed(rows, boundary, 720)
-        turn = None
+        pivot = None
         if part is not None:
             a, b, c = (int(part["n"][i:i+240].sum()) for i in (0,240,480))
-            turn = int(b > max(a,c))-int(b < min(a,c))
-        cache[key] = turn
+            pivot = turn(a,b,c)
+        cache[key] = pivot,sequence(rows,boundary,240)
     key1 = (symbol, hour, boundary)
     if key1 not in cache:
         part = closed(rows, hour, 61)
@@ -55,8 +87,9 @@ def pulse(rows, at, cache, symbol):
                 prior = int(volume["n"][:60].sum())
                 if prior:
                     ratio = int(volume["n"][60:].sum())/prior
-        cache[key1] = Pulse(h, m, ratio, cache[key], boundary)
-    return cache[key1]
+        pivot,h4_order = cache[key]
+        cache[key1] = Pulse(h, m, ratio, pivot, boundary, h4_order)
+    return cache[key1]._replace(m15_order=sequence(rows,at,15))
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +208,7 @@ def features(point, option, at):
                 timing=timing, week=v.week, day=v.day, swing=v.h4, hour=raw.hour,
                 last=raw.last, fast=x.timing.short, setup=x.timing.setup,
                 execution_sign=x.timing.execution, tick_change=x.timing.ticks,
+                h4_order=raw.h4_order, m15_order=raw.m15_order,
                 volume_ratio=raw.ratio, pivot=raw.pivot, pivot_at=raw.bucket,
                 aligned=None if not raw.hour or raw.last is None else raw.hour==raw.last,
                 minute=mt.broker_time(at)//60%1440,

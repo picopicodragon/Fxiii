@@ -25,6 +25,7 @@ def keys(row):
     yield (*key,row["phase"])
     yield (*key,row["phase"],row["symbol"])
     yield (*key,row["phase"],row["symbol"],row["peer"]>0,row["cost"]<.1)
+    yield (*key,row["phase"],row["minute"]%60,row["aligned"],row["h4_order"],row["m15_order"])
     yield (*key,row["phase"],row["minute"],row["aligned"],row["tick_change"])
 
 

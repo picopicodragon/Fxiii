@@ -68,6 +68,15 @@ class Actions(TestCase):
         for arm in ("now","bounce"):
             self.assertIsNone(paths.settle(steps,panels,0,arms[arm],CFG)["net"])
 
+    def test_confirmation_order(self):
+        early = [1,3,2,1,0]
+        late = [0,1,2,3,1]
+        self.assertEqual(opts.order(late,early),"volume_first/1/1")
+        self.assertEqual(opts.order(early,late),"price_first/1/1")
+        self.assertEqual(opts.order(late,late),"simultaneous/1/1")
+        self.assertEqual(opts.order([-x for x in late],late),"simultaneous/-1/1")
+        self.assertEqual(opts.order([1]*5,late),"volume_only")
+
     def test_early_recovery_and_peak(self):
         early = point(replace(V,hour=-1),timeframes.Timing(-1,1,1,1))
         self.assertEqual(early.phase,"early_recovery")
