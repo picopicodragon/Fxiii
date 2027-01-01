@@ -1,5 +1,26 @@
 # Fxiii 仕様書（唯一の現行規範）
 
+## v0.7.7 推論レベル別の履歴とMax再研究
+
+- 第1段階の上限96回と第2段階の再研究は別管理。研究実行・推論レベルの変更・外部AI送信・自動採用を行わない。両段階とも既使用期間の探索。独立立案と未使用データによる検証を区別する。通常研究の10%通知は従来通り。再研究資料の作成と照合は計算回数・検定枠・通知を増やさない。
+- 第1段階は従来の research_cycle plan のJSONに `"researcher":{"model":"gpt-6.3-astra","effort":"xhigh"}` を追加して記録する。推論レベルは操作時に確認した自己申告。未記入の過去資料はunknownで、遡ってxHighとは扱わない。研究者ありのreviewは既存4項目に加え全仮説IDをキーとする assessments を必須とする。例は `"assessments":{"slow":{"verdict":"hold","explanation":"仮説ごとの根拠","tags":["unresolved"]}}`。verdictはsupport、reject、hold。任意でreviewに消費率の実測差 usage_percent（0～100）を記録。所要時間は初回計算開始～集約完了の中断込み。未取得は補わない。
+- 以下は `python -m fxiii.research_followup 台帳 操作` の操作。既存の計画、結果、考察の指紋を照合する。再研究と課題の更新は同じローカルDB内の別の追記台帳に記録。閲覧操作は `--out 新規ファイル.local.json` で書き出せる。資料と自由記述は非公開。出力の上書きは禁止。
+- `history [--effort xhigh|max|unknown]` は段階別の履歴。`candidates` はS/A/Bの根拠、再研究済みID、未解決課題、Hの7判断足×6評価項目の未調査セルを返す。Sは原理不明、システム影響、矛盾、別世代の独立立案枠で同じ設計が複数回基準通過、Maxと支持・棄却が対立したもの。Aは支持、保留、資料不足、期間の符号反転、特定ペア・探索漏れ等。境界候補は期間の方向が一貫し当回の調整済み基準を超えて2倍以内（旧資料は調整済みpが0.05超0.10以下）。Bは棄却または目立つ印のない仮説から各サイクル最大1件を固定抽出。優先度は効果保証ではない。未調査表は全条件の網羅率を意味しない。旧第1回は異なる方式のまま 1/baseline-1 ～ 1/baseline-8 を使用。
+- `issue 課題.local.json` は `{"kind":"gap","refs":[],"question":"調べるべき現象"}`。kindとassessmentsのtagsで使える分類は unexplained、contradiction、system_impact、gap、unresolved、pair_specific、period_specific。gap以外は refs に完了済みの「回番号/仮説ID」を1件以上渡す。`issues` で履歴参照、`resolve 課題ID 理由` で解決、`reopen 課題ID 理由` で再開。自動抽出の根拠は解決済みでも消さない。
+- 第2段階の開始は個別指示時のみ。`task 対象.local.json` に `{"mode":"blind","refs":["2/slow"]}` を指定し返されたidを使う。blindは1件、refuteは1～64件、synthesisは2～64件。複数資料はT1、T2…の順。独立立案は別文脈に `packet id` の初回出力だけを渡す。許可した数値条件と観測範囲を提示し、以前の文言、識別子、方向、基準、結果、候補選定理由を含めない。refuteとsynthesisは先行考察を明示する。選定自体の影響や会話履歴を消す機能ではない。
+- `freeze id 仮説.local.json` は下例の形式。すべての対象について立案と棄却条件を一度だけ固定。固定後のpacketは過去の観測集計を追加し、blindでは以前の判定や評価を隠す。同じ資料を使った数値照合を明示的に行う場合は `replicate id 資料`。同一コード・同一正規資料で選択範囲を再計算し集計の一致を要求する。旧形式には非対応。新しい検定はしない。
+
+```json
+{
+  "researcher":{"model":"gpt-6.3-astra","effort":"max"},
+  "proposals":{"T1":{"claim":"仮説","reason":"根拠","reject_if":"棄却条件","direction":1,"min_effect":1,"min_obs":100}}
+}
+```
+
+- `finish id 考察.local.json` は第1段階のreviewと同形式で assessments のキーをT1等に置換。完了後の上書きは禁止。未完時は `cancel id 理由` が可能。`compare [--key id]` はxHighとMaxの判定を併記。同一資料、同一観測設計、同一モデル名、方向・最小差・観測数の一致を確認し、判定の一致、支持と棄却の対立、保留の変化を区別。モデルや基準が異なるもの、推論レベル不明は別区分。記述の意味の一致や優劣は人とCodexが再確認する。
+- `integration` は全体の各回、候補、根拠、未解決事項、探索範囲、再研究の系譜・結論・不一致を横断した統合考察資料。Maxでの確認回数だけを根拠に結論を上書きしない。
+
+
 ## v0.7.6 Gmail・LINE通知と全期間相関研究の進捗
 
 - 既定無効。Windowsの利用者が承認した範囲で `python -m fxiii.notifications enable --forward --positions --research 台帳フォルダ` を実行し、必要なスコープだけ指定する。enableは各送信元の事前確認を経て設定全体を置換する。Gmail認証とLINE公式アカウント・送信枠の照合のみで、試験メッセージは送らない。次に `python -m fxiii.notifications watch` を独立起動する。以後の forward と研究CLI実行時にも、許諾済みで監視停止中ならWindowsで非表示起動を試みる。タスク登録やMT4操作は行わない。停止は `python -m fxiii.notifications disable`、確認は `python -m fxiii.notifications status`。次回起動以降のダッシュボードに集約状態を表示。既に送信処理に入ったものは取り消せない。

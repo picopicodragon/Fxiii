@@ -69,6 +69,7 @@ class CycleSmoke(unittest.TestCase):
         self.assertTrue(matrix.analyze(frames,d))
 
     def test_continuation_and_recovery(self):
+        from fxiii import research_followup as follow
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             a = np.concatenate([bars(y) for y in (2012,2018,2024)])
@@ -82,7 +83,9 @@ class CycleSmoke(unittest.TestCase):
                 execution=False,dispatch=False,promotable=False)))
             home = root/"home"
             cycle.init(home,root)
-            cycle.register(home,root,plan(1))
+            initial = plan(1)
+            initial["researcher"] = dict(model="fixture",effort="xhigh")
+            cycle.register(home,root,initial)
             cycle.run(home,root,1,limit=1)
             self.assertEqual(cycle.status(home)["completed_parts"],1)
             self.assertEqual(cycle.status(home)["state"],"paused")
@@ -104,7 +107,20 @@ class CycleSmoke(unittest.TestCase):
             self.assertEqual(marks(),list(range(10,100,10)))
             with self.assertRaises(ValueError):
                 cycle.register(home,root,plan(2))
-            cycle.review(home,1,dict(finding="weak",limitations="synthetic",counterexample="flat",next="repeat"))
+            first = dict(finding="weak",limitations="synthetic",counterexample="flat",next="repeat")
+            with self.assertRaises(ValueError):
+                cycle.review(home,1,first)
+            first["assessments"] = {"a":dict(verdict="hold",explanation="tiny",tags=["gap"])}
+            cycle.review(home,1,first)
+            before = cycle.status(home)
+            ticket = follow.execute(home,"task",data=dict(mode="blind",refs=["1/a"]))["id"]
+            design = dict(claim="test",reason="idea",reject_if="flat",direction=1,
+                          min_effect=0,min_obs=40)
+            follow.execute(home,"freeze",key=ticket,data=dict(researcher=dict(model="fixture",effort="max"),
+                                                            proposals={"T1":design}))
+            replay = follow.execute(home,"replicate",key=ticket,root=root)
+            self.assertGreater(replay["data"]["T1"]["check"]["events"],0)
+            self.assertEqual(before,cycle.status(home))
             cfg = plan(2)
             cfg["hypotheses"][0]["parent"] = "1/a"
             cycle.register(home,root,cfg)
