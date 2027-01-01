@@ -237,6 +237,15 @@ def active(db, n, token):
                       (n,token)).fetchone() is not None
 
 
+def progress(db, n, completed, total):
+    """Record every crossed decile with the checkpoint. Review alone means 100%."""
+    require(0 < completed <= total, "progress_count")
+    previous = (completed-1)*10//total
+    reached = min(completed*10//total,9)
+    for step in range(previous+1,reached+1):
+        record(db,n,"progress",str(step*10))
+
+
 def run(home, root, n, resume=False, limit=None):
     from uuid import uuid4
     from . import cycle_matrix as matrix
@@ -251,6 +260,8 @@ def run(home, root, n, resume=False, limit=None):
         db.execute("UPDATE rounds SET run_id=? WHERE number=?", (token,n))
         change(db,n,"running")
     tests,seal = row["plan"]["hypotheses"],row["seal"]
+    total = sum(len(h["design"]["pairs"]) for h in tests)
+    completed = len(parts)
     try:
         for h in tests:
             d = h["design"]
@@ -272,6 +283,8 @@ def run(home, root, n, resume=False, limit=None):
                         return
                     db.execute("INSERT INTO pieces VALUES(?,?,?,?,?)",
                                (n,*key,encode(data),digest([seal,*key,data])))
+                    completed += 1
+                    progress(db,n,completed,total)
                 if limit is not None:
                     limit -= 1
         with transaction(home) as db:

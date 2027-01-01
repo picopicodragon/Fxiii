@@ -86,6 +86,11 @@ class CycleSmoke(unittest.TestCase):
             cycle.run(home,root,1,limit=1)
             self.assertEqual(cycle.status(home)["completed_parts"],1)
             self.assertEqual(cycle.status(home)["state"],"paused")
+            def marks():
+                with cycle.transaction(home) as db:
+                    return [int(r[0]) for r in db.execute(
+                        "SELECT detail FROM journal WHERE number=1 AND action='progress' ORDER BY rowid")]
+            self.assertEqual(marks(),[10,20,30,40,50])
             # Mock.call_args would keep the read-only mappings locked on Windows.
             calls = []
             analyze = matrix.analyze
@@ -96,6 +101,7 @@ class CycleSmoke(unittest.TestCase):
                 cycle.run(home,root,1,resume=True)
             self.assertEqual(calls,["H1"])
             self.assertEqual(cycle.status(home)["state"],"review")
+            self.assertEqual(marks(),list(range(10,100,10)))
             with self.assertRaises(ValueError):
                 cycle.register(home,root,plan(2))
             cycle.review(home,1,dict(finding="weak",limitations="synthetic",counterexample="flat",next="repeat"))
