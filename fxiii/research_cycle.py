@@ -185,14 +185,14 @@ def transition(home, n, action, reason=""):
             change(db,n,"paused")
 
 
-def comparisons(old, h, score):
+def comparisons(old, h, score, implementation=None):
     result = []
     for prev in old:
         if prev["state"] != "done":
             continue
         report = prev["report"]
         for prior in report["results"]:
-            if prior["design"] == score["design"]:
+            if (prior["design"] == score["design"] and prev.get("engine") == implementation):
                 a,b = score["check"]["delta"],prior["check"]["delta"]
                 result.append(dict(round=prev["number"],id=prior["id"],same_design=True,
                                    difference=a-b if a is not None and b is not None else None))
@@ -282,7 +282,7 @@ def run(home, root, n, resume=False, limit=None):
             for h in tests:
                 data = [parts[h["id"],s] for s in h["design"]["pairs"]]
                 score = evaluate(h,data,len(tests))
-                score["comparisons"] = comparisons(past,h,score)
+                score["comparisons"] = comparisons(past,h,score,row["engine"])
                 scores.append(score)
             report = summary(past,row,scores)
             db.execute("UPDATE rounds SET report=? WHERE number=?", (encode(report),n))

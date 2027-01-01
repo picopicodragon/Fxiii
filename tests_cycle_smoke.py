@@ -86,9 +86,15 @@ class CycleSmoke(unittest.TestCase):
             cycle.run(home,root,1,limit=1)
             self.assertEqual(cycle.status(home)["completed_parts"],1)
             self.assertEqual(cycle.status(home)["state"],"paused")
-            with patch.object(matrix,"analyze",wraps=matrix.analyze) as fn:
+            # Mock.call_args would keep the read-only mappings locked on Windows.
+            calls = []
+            analyze = matrix.analyze
+            def counted(frames, design):
+                calls.append(design["frame"])
+                return analyze(frames, design)
+            with patch.object(matrix,"analyze",new=counted):
                 cycle.run(home,root,1,resume=True)
-                self.assertEqual(fn.call_count,1)
+            self.assertEqual(calls,["H1"])
             self.assertEqual(cycle.status(home)["state"],"review")
             with self.assertRaises(ValueError):
                 cycle.register(home,root,plan(2))

@@ -139,6 +139,7 @@ class Campaign(unittest.TestCase):
         reported = dict(results=[result],advance=False,tests=1)
         past = [dict(number=n,state="done",report=reported,plan=config(n)) for n in range(1,6)]
         self.assertEqual(len(cycle.comparisons(past,h,result)),5)
+        self.assertEqual(cycle.comparisons(past,h,result,{"code":"changed"}),[])
         summary = cycle.summary(past,dict(number=6,state="review",plan=config(6)),[result])
         self.assertTrue(summary["reset_suggested"])
         self.assertEqual(summary["novel"],0)
