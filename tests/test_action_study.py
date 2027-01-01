@@ -48,6 +48,18 @@ class Actions(TestCase):
         self.assertEqual(paths.settle(steps,panels,0,arms["bounce"],CFG)["reason"],"unconfirmed")
         self.assertEqual(paths.settle(steps,panels,1,arms["after15"],CFG)["reason"],"expired")
 
+    def test_size_and_event_risk(self):
+        steps,panels,arms = fixture()
+        cfg = dict(CFG,initial=1000000.)
+        p = panels[0][S]
+        event = replace(p,candidate=p.candidate._replace(macro_risk=1.))
+        adjusted = opts.offers(event,AT)[0]
+        self.assertEqual(paths.settle(steps,panels,0,arms["now"],cfg)["entries"],1)
+        self.assertLess(adjusted.size,arms["now"].size)
+        self.assertEqual(paths.settle(steps,panels,0,adjusted,cfg)["reason"],"budget")
+        self.assertEqual(paths.settle(steps,panels,0,adjusted,CFG)["entries"],1)
+        self.assertFalse(policy.eligible(opts.features(event,adjusted,AT)))
+
     def test_missing_and_unresolved_are_not_cash(self):
         steps,panels,arms = fixture()
         self.assertIsNone(paths.settle(steps[:1],panels,0,arms["now"],CFG)["net"])

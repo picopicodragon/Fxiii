@@ -75,6 +75,15 @@ def scenario(rising, paired=False):
         with (patch.object(study,"plan",return_value=cfg),patch.object(study.parent,"SHARDS",1),
               patch.object(study,"ProcessPoolExecutor",ThreadPoolExecutor)):
             from fxiii import action_study as actions
+            sample = tape.copy()
+            boundary = mt.utc_time(mt.bucket(mt.broker_time(at),14400))
+            sample["n"][(dates>=boundary-28800)&(dates<boundary-14400)] = 20
+            past = actions.options.pulse(sample,at,{}, "USDJPY")
+            assert past.pivot==1
+            sample["bc"][dates>=at] = 199.
+            sample["n"][dates>=at] = 17
+            assert past==actions.options.pulse(sample,at,{}, "USDJPY")
+            assert actions.options.pulse(sample[dates!=at-60],at,{}, "USDJPY").hour is None
             # Reuse the parent archive and actual quote/feature construction.
             fields = dict(claim="a",reason="b",counterexample="c",cost="d",metric="e",reject_if="f",
                           train="2023-01-01/2023-02-01",validation="2024-01-01/2024-02-01")
@@ -89,7 +98,21 @@ def scenario(rising, paired=False):
                 assert packet["source"]==("observed" if paired else "unavailable" if rising else "simulated")
                 output = home/"action-study"/key/"result"
                 result = study.book.read(output/"summary.json")["reports"]["validation"]
-                assert result["shadow"]["arm/now"]["entries"]==2
+                now = result["shadow"]["arm/now"]
+                assert now["observations"]==2 and not now.get("unresolved"),now
+                if scenario_name:
+                    # The fixed seed supplies an event. At this capital, the risk-scaled
+                    # order is below one lot step even for the diagnostic "now" arm.
+                    _,_,clocks,_,_ = next(study.op.records(output/"validation.gz"))
+                    assert all(o["menu"][0]["risk"]==1. for o in clocks)
+                    assert all(o["outcomes"][0]["reason"]=="budget" for o in clocks)
+                    assert now["entries"]==0 and result["outcomes"]["budget"]>=2,result["outcomes"]
+                    with patch.object(study,"plan",return_value=dict(cfg,note=note,initial=10000000.)):
+                        large = actions.run(home,"p","q",note,2,1,scenario=scenario_name)
+                        totals = study.book.read(home/"action-study"/large/"result"/"summary.json")
+                        assert totals["reports"]["validation"]["shadow"]["arm/now"]["entries"]==2
+                else:
+                    assert now["entries"]==2,now
                 assert result["counts"]["alternatives"]>2
                 if paired:
                     assert not result["counts"]["missing_macro"]
