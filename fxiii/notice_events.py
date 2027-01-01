@@ -29,14 +29,23 @@ def research(db,policy,now):
         journal = src.execute("""SELECT rowid,at,number,action,detail FROM journal WHERE rowid>?
                                  ORDER BY rowid LIMIT 500""",(cursor,)).fetchall()
         for event in journal:
-            cursor = event["rowid"]
             at = datetime.fromisoformat(event["at"]).timestamp()
-            if at < max(policy["start"],now-86400) or at > now:
+            if at > now:
+                # A checkpoint may commit after the poll clock was sampled.
+                break
+            cursor = event["rowid"]
+            if at < max(policy["start"],now-86400):
                 continue
             n = event["number"]
             if type(n) is not int or not 1 <= n <= 96:
                 continue
             action = event["action"]
+            if action == "progress":
+                mark = event["detail"]
+                if mark in {str(i) for i in range(10,100,10)}:
+                    label = f"第{n}/96回・第{(n-1)//6+1}サイクル 計算進捗 {mark}%到達"
+                    enqueue(db,policy,"research","research",f"decile:{n}:{mark}",label,at)
+                continue
             title = {"running":"計算開始","paused":"中断","review":"計算完了・考察待ち",
                      "done":"考察完了","aborted":"中止"}.get(action)
             if not title:
@@ -55,24 +64,6 @@ def research(db,policy,now):
                 title += f"（開始から{elapsed//60}分{elapsed%60:02d}秒・中断含む）"
             enqueue(db,policy,"research","research",f"journal:{cursor}",prefix+" "+title,at)
         put(db,key,cursor)
-        row = src.execute("""SELECT number,frozen FROM rounds WHERE state='running'
-                             ORDER BY number DESC LIMIT 1""").fetchone()
-        if not row:
-            return
-        n = int(row["number"])
-        started = src.execute("""SELECT MIN(at) FROM journal WHERE number=? AND action='running'""",
-                              (n,)).fetchone()[0]
-        if not started or datetime.fromisoformat(started).timestamp() < policy["start"]:
-            return
-        tests = json.loads(row["frozen"])["plan"]["hypotheses"]
-        total = sum(len(h["design"]["pairs"]) for h in tests)
-        done = src.execute("SELECT COUNT(*) FROM pieces WHERE number=?",(n,)).fetchone()[0]
-        if not 0 < done < total:
-            return
-        step = done*4//total
-        if step:
-            label = f"第{n}/96回 {done*100//total}%（仮説×ペア {done}/{total}件完了）"
-            enqueue(db,policy,"research","research",f"progress:{n}:{step}",label,now)
 
 
 def forward(db,policy,root,now):

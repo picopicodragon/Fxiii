@@ -100,6 +100,9 @@ def reserve(db, channel, now, cfg):
     if kind == "digest":
         if now-rows[0]["created"] < 7200:
             return
+    elif kind == "research":
+        # Preserve order and one mail per milestone even when several arrive in one scan.
+        rows = rows[:1]
     else:
         rows = rows[:10]
     if channel == "line":

@@ -16,13 +16,13 @@ def home():
     return Path(os.environ.get("LOCALAPPDATA",str(Path.home()))) / "Fxiii"
 
 
-def observe(root, now, worker):
+def observe(root, now, worker, *, replace=False):
     errors = []
     with queue.transaction(root) as db:
         policy = queue.get(db,"policy")
         if not policy["bindings"]:
             return False
-        if queue.get(db,"owner") != worker and 0 <= now-queue.get(db,"worker_at",-180) < 180:
+        if not replace and queue.get(db,"owner") != worker and 0 <= now-queue.get(db,"worker_at",-180) < 180:
             return False
         queue.put(db,"owner",worker)
         queue.put(db,"worker_at",now)
@@ -46,15 +46,19 @@ def observe(root, now, worker):
     return True
 
 
-def watch(root):
+def watch(root, *, replace=False):
     worker = uuid.uuid4().hex
     while True:
         try:
-            if not observe(root,time.time(),worker):
+            if not observe(root,time.time(),worker,replace=replace):
                 return
+            replace = False
             settings = transport.user_settings()
-            for channel in ("mail","line"):
-                queue.dispatch(root,channel,settings)
+            queue.dispatch(root,"line",settings)
+            # Drain a burst without waiting 15 seconds per mail. Stop on any uncertain result.
+            for _ in range(12):
+                if queue.dispatch(root,"mail",settings) != "accepted":
+                    break
         except (OSError,sqlite3.Error,ValueError,KeyError):
             pass
         time.sleep(15)
@@ -90,7 +94,8 @@ def check(settings,scopes):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="cmd",required=True)
-    for command in ("status","disable","watch"):
+    commands.add_parser("watch").add_argument("--replace",action="store_true")
+    for command in ("status","disable"):
         commands.add_parser(command)
     p = commands.add_parser("enable")
     p.add_argument("--forward",action="store_true")
@@ -101,7 +106,7 @@ def main():
     if args.cmd == "watch":
         if not (root/queue.DB).is_file():
             parser.error("enable required")
-        return watch(root)
+        return watch(root,replace=args.replace)
     if args.cmd == "enable":
         scopes = [s for s in queue.SCOPES if getattr(args,s)]
         if not scopes:

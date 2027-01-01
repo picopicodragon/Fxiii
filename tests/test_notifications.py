@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from fxiii import notify_transport as t, notifications as worker
+from fxiii import notify_transport as t, notifications as worker, research_cycle as cycle
 from fxiii import notification_queue as q, notice_events as events
 
 
@@ -146,45 +146,62 @@ class Notifications(unittest.TestCase):
         self.assertEqual(self.dispatch(650),"accepted")
         self.assertIn("状態更新停止",self.calls[-1][1])
 
+    def test_decile_thresholds(self):
+        for total in (1,3,10,29,96):
+            with self.subTest(total=total), patch.object(cycle,"record") as record:
+                for done in range(1,total+1):
+                    cycle.progress(None,2,done,total)
+                    self.assertEqual([int(c.args[-1]) for c in record.call_args_list],
+                                     list(range(10,min(99,done*100//total)+1,10)))
+
     def test_research_progress_resume_and_privacy(self):
         q.configure(self.root,["research"],self.env,self.now,self.root)
         with closing(sqlite3.connect(self.root/"correlation-cycles.sqlite3")) as db:
-            db.executescript("""CREATE TABLE journal(at TEXT,number INTEGER,action TEXT,detail TEXT);
-                CREATE TABLE rounds(number INTEGER,frozen TEXT,state TEXT);
-                CREATE TABLE pieces(number INTEGER);""")
-            def record(i,action):
+            db.execute("CREATE TABLE journal(at TEXT,number INTEGER,action TEXT,detail TEXT)")
+            def record(i,action,detail="private"):
                 stamp = datetime.fromtimestamp(self.now+i,timezone.utc).isoformat()
-                db.execute("INSERT INTO journal VALUES(?,?,?,?)",(stamp,1 if i<0 else 2,action,"private"))
+                db.execute("INSERT INTO journal VALUES(?,?,?,?)",(stamp,1 if i<0 else 2,action,detail))
+
+            def scan(i,owner="test",replace=False):
+                db.commit()
+                self.assertTrue(worker.observe(self.root,self.now+i,owner,replace=replace))
+                for _ in range(16):
+                    if not self.dispatch(i):
+                        break
+                self.assertIsNone(self.dispatch(i,"line"))
+
             record(-1,"done")
             record(1,"running")
-            cfg = dict(plan=dict(hypotheses=[dict(design=dict(pairs=["secret"]*4))]))
-            db.execute("INSERT INTO rounds VALUES(2,?,'running')",(json.dumps(cfg),))
-            db.execute("INSERT INTO pieces VALUES(2)")
-            db.commit()
-            def scan(i):
-                worker.observe(self.root,self.now+i,"test")
-                self.dispatch(i)
-                self.assertIsNone(self.dispatch(i,"line"))
+            record(1,"progress","private")
+            record(1,"progress","25")
+            record(1,"progress","100")
+            record(1,"progress","10")
+            record(2,"progress","20")
+            scan(1)
+            self.assertEqual(len(self.calls),2)
             scan(2)
-            self.assertIn("25%",self.calls[0][1])
+            self.assertEqual(len(self.calls),3)
+            self.assertIn("10%",self.calls[1][1])
+            self.assertIn("20%",self.calls[2][1])
             record(3,"paused")
             record(4,"running")
-            db.commit()
-            scan(5)
+            record(4,"progress","20")
+            scan(5,"new",True)
+            self.assertFalse(worker.observe(self.root,self.now+5,"test"))
             self.assertIn("再開",self.calls[-1][1])
-            db.execute("INSERT INTO pieces VALUES(2)")
-            db.commit()
-            scan(6)
-            self.assertIn("50%",self.calls[-1][1])
+            for mark in range(30,100,10):
+                record(6,"progress",str(mark))
             record(7,"review")
             record(8,"done")
-            db.execute("UPDATE rounds SET state='done'")
-            db.commit()
-            scan(9)
-            scan(10)
+            scan(9,"new")
+            scan(10,"new")
         output = str(self.calls)
-        self.assertEqual(output.count("25%"),1)
-        self.assertEqual(output.count("100%"),1)
+        percent = [body for channel,body in self.calls if "%" in body]
+        self.assertEqual(len(percent),10)
+        for i,body in enumerate(percent,1):
+            self.assertIn(f" {i*10}%",body)
+            self.assertEqual(body.count("%"),1)
+        self.assertIn("計算完了",percent[-1])
         self.assertIn("考察完了",output)
-        for value in ["private","secret","第1/96"]:
+        for value in ["private","secret","第1/96","25%","75%"]:
             self.assertNotIn(value,output)
