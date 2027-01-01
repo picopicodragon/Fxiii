@@ -71,6 +71,7 @@ class Book:
         self.capital = self.cash = self.peak = self.opening = self.equity = capital
         self.service, self.month = service, None
         self.position = None
+        self.pending_fx = None
         self.costs = Counter()
         self.flags = Counter()
         self.counts = Counter()
@@ -80,6 +81,8 @@ class Book:
         self.trailing = 0
 
     def mark(self, quotes):
+        if self.pending_fx:
+            return None
         p = self.position
         if not p:
             return self.cash
@@ -103,28 +106,35 @@ class Book:
     def close(self, session, t, q, reason):
         p = self.position
         ref = p.symbol[3:] + "JPY"
-        conversions = {}
-        if not p.symbol.endswith("JPY"):
-            fx = session.at(ref, t)
-            if fx is None:
-                if not p.due:
-                    self.flags["unknown_conversion"] += 1
-                p.due = "conversion_gap"
-                return False
-            conversions[ref] = fx
         value = price(q, -p.side, self.stress)
         if reason == "stop":
             # A gap uses the worse executable open, not the stop threshold.
             extra = (self.stress - 1) * q.width / 2 + self.stress * SLIP_BP
             at_stop = p.stop * (1 - p.side * extra / 10000)
             value = min(value, at_stop) if p.side == 1 else max(value, at_stop)
-        pnl = liquidate(p, value, conversions)
-        self.cash += pnl
-        self.trades.append(dict(**asdict(p), paper_lots=lots(p.units), closed=t, value=value, reason=reason,
-                                price_jpy=pnl, net_jpy=pnl + p.carry))
+        # A missing conversion must not undo the exit or accrue another rollover.
+        self.pending_fx = dict(**asdict(p), paper_lots=lots(p.units), closed=t,
+                               value=value, reason=reason,
+                               quote_pnl=(value - p.entry) * p.side * p.units)
         self.position = None
+        fx = None if p.symbol.endswith("JPY") else session.at(ref, t)
+        self.settle({ref: fx} if fx else {}, t)
+        if self.pending_fx:
+            self.flags["unknown_conversion"] += 1
+
+    def settle(self, quotes, t):
+        pending = self.pending_fx
+        if not pending:
+            return
+        symbol = pending["symbol"]
+        if not symbol.endswith("JPY") and symbol[3:] + "JPY" not in quotes:
+            return
+        pnl = pending["quote_pnl"] * rate(symbol, quotes, pending["quote_pnl"])
+        self.cash += pnl
+        self.trades.append(dict(**pending, converted=t, price_jpy=pnl,
+                                net_jpy=pnl + pending["carry"]))
+        self.pending_fx = None
         self.observe(self.cash)
-        return True
 
     def guard(self, session, begin, end):
         p = self.position
@@ -139,19 +149,17 @@ class Book:
                 return
             reason, t, q = event
             if reason == "stop":
-                if self.close(session, t, q, "stop"):
-                    return
-            else:
-                self.flags["unobserved_position"] += 1
-                p.due = "gap"
+                self.close(session, t, q, "stop")
+                return
+            self.flags["unobserved_position"] += 1
+            p.due = "gap"
             begin = t - session.zero
-        # Unresolved windows are not wins. This is a separate fallback path only.
+        # Explicit provisional liquidation. These books cannot qualify.
         _, rows = session.path(p.symbol, begin, end)
-        if rows is not None:
-            for r in rows:
-                q = Quote(float(r["bo"]), float(r["ao"]))
-                if self.close(session, int(r["t"]), q, p.due):
-                    return
+        if rows is not None and len(rows):
+            r = rows[0]
+            q = Quote(float(r["bo"]), float(r["ao"]))
+            self.close(session, int(r["t"]), q, p.due)
 
     def rollover(self, day, swaps):
         p = self.position
@@ -175,12 +183,15 @@ class Book:
             self.cash -= self.service
             self.costs["service_jpy"] += self.service
             self.month = month
-        held = self.position is not None
+        held = self.position is not None or self.pending_fx is not None
         self.guard(session, 0, NOON)
+        self.settle(quotes, session.zero + NOON)
         mark = self.mark(quotes)
         self.observe(mark)
         if self.locked:
             intent, audit = Intent("exit" if self.position else "flat", "drawdown_lock"), []
+        elif self.pending_fx:
+            intent, audit = Intent("flat", "unconverted"), []
         elif held and not self.position:
             intent, audit = Intent("flat", "already_closed"), []
         elif self.position and self.position.due:
@@ -210,14 +221,26 @@ class Book:
                 self.position.due = "delayed_exit"
                 result = "delayed_exit"
             else:
-                result = "closed" if self.close(session, t, q, intent.reason) else "conversion_gap"
+                self.close(session, t, q, intent.reason)
+                result = "conversion_gap" if self.pending_fx else "closed"
         self.guard(session, FILL, 86400)
         if self.position and len(session.grid):
             self.rollover(day, swaps)
         last = session.snapshot(int(session.grid[-1] - session.zero), close=True) if len(session.grid) else {}
+        if len(session.grid):
+            self.settle(last, int(session.grid[-1]) + 60)
         terminal = self.mark(last)
         self.observe(terminal)
         self.curve.append(dict(day=day.isoformat(), equity=terminal))
+        # Retain the opportunity even when a risk limit precludes a new position.
+        if not audit and self.arm in forecast.predictions:
+            scores = forecast.predictions[self.arm]
+            audit = [dict(symbol=s, expected_bp=scores[s[:3]] - scores[s[3:]], reason=intent.reason)
+                     for s in forecast.sigma]
+        if intent.action == "enter" and result != "paper":
+            for row in audit:
+                if row["reason"] == "chosen":
+                    row["reason"] = "unfilled_" + result
         return dict(arm=self.arm, stress=self.stress, intent=asdict(intent), result=result,
                     alternatives=audit, equity=terminal, flags=dict(self.flags))
 
@@ -228,6 +251,7 @@ class Book:
         gain = sum(max(t["net_jpy"], 0.) for t in self.trades)
         return dict(arm=self.arm, stress=self.stress, closed=closed,
                     open_position=asdict(self.position) if self.position else None,
+                    awaiting_conversion=self.pending_fx,
                     end_liquidation_estimate_jpy=final,
                     scenario_net_jpy=None if final is None else final - self.capital,
                     observed_max_drawdown=self.max_dd, locked=self.locked,

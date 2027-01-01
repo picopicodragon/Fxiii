@@ -62,7 +62,8 @@ def capacity(symbol, q, quotes, equity, peak, opening, stop_bp, stress):
                equity - peak * (1 - DRAWDOWN))
     # Include adverse rounding of the stop, crossing and slippage in the reserve.
     unit = max(q.ask, price(q, 1, stress)) * rate(symbol, quotes, -1.)
-    risk = unit * ((stop_bp + stress * friction(q)) / 10000 + point(symbol) / q.mid)
+    risk = unit * ((stop_bp + stress * (friction(q) + ROLL_RESERVE_BP * LABEL)) / 10000
+                   + point(symbol) / q.mid)
     allowed = min(room / risk, equity * GROSS_CAP / unit, equity * .20 / (unit * MARGIN_RATE),
                   MAX_UNITS)
     return max(0, floor(allowed / UNITS)) * UNITS

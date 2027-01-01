@@ -116,6 +116,27 @@ class Smoke(unittest.TestCase):
         self.assertEqual(b.trades[0]["reason"], "gap")
         self.assertEqual(b.trades[0]["closed"], t+60)
 
+    def test_stop_price_survives_unavailable_conversion(self):
+        day = DAY
+        b = Book("ridge", 1, 2_000_000, 0)
+        b.position = Position("EURUSD", 1, 1000, 1.2, 1.1, server_day(day)-3600, 150000.)
+        tape = candles(day, 1.0)
+        step(b, Session(day, {"EURUSD": tape}), 50.)
+        self.assertIsNone(b.position)
+        self.assertEqual(b.pending_fx["reason"], "stop")
+        self.assertEqual(b.pending_fx["closed"], tape.t[0])
+        self.assertLess(b.pending_fx["value"], 1.0)
+        self.assertNotIn("missing_swap", b.flags)
+        self.assertIsNone(b.summary()["scenario_net_jpy"])
+        later = next_day(day)
+        step(b, Session(later, {"EURUSD": candles(later, 1.5), "USDJPY": candles(later, 140.)}), 50.)
+        trade, = b.trades
+        self.assertLess(trade["closed"], trade["converted"])
+        self.assertLess(trade["price_jpy"], 0)
+        self.assertAlmostEqual(trade["price_jpy"], trade["quote_pnl"] * 140.005)
+        self.assertIsNone(b.pending_fx)
+        self.assertIsNone(b.position)
+
     def test_delayed_and_unpriced_are_not_zero_cost(self):
         b = Book("ridge", 1, 2_000_000, 0)
         step(b, Session(DAY, {"USDJPY": candles(DAY)}), 40.)
@@ -128,7 +149,7 @@ class Smoke(unittest.TestCase):
 
     def test_end_to_end_fixed_controls_and_determinism(self):
         settings = dict(monthly_service_jpy=0, monthly_limit_jpy=500, annual_goal_percent=50)
-        plan = dict(policy=settings, seed=27, start="2020-04-01", capital=3_000_000,
+        plan = dict(policy=settings, coverage={"missing_by_month": {}}, seed=27, start="2020-04-01", capital=3_000_000,
                     last="2020-08-14")
         def once():
             days = (s for s in generated(425) if s.day.isoformat() <= plan["last"])
@@ -174,6 +195,10 @@ class Smoke(unittest.TestCase):
             plan = make_plan(home, home, date(2022, 1, 3), date(2024, 4, 8), DAY, 100000, 7, swap)
             report = replay(home, home, plan)
             self.assertEqual(report["comparison"]["decision"], "withhold")
+            self.assertIn("incomplete_source_months", report["comparison"]["issues"])
+            self.assertEqual(report["coverage"]["months"], 28)
+            self.assertEqual(len(report["coverage"]["missing_by_month"]["202404"]), 20)
+            self.assertEqual(len(report["coverage"]["missing_by_month"]["202403"]), 21)
             with self.assertRaises(FileExistsError):
                 replay(home, home, plan)
             (home / plan / "swaps.local.csv").write_bytes(b"")

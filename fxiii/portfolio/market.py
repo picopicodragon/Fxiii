@@ -39,6 +39,21 @@ def sources(root, first, last):
     return files
 
 
+def coverage(files, first, last):
+    """Count missing instrument-months against the schedule, not the file list."""
+    present = {(month, s) for s, month, _, _ in files}
+    months = list(range(first.year * 12 + first.month - 1, last.year * 12 + last.month))
+    absent = {}
+    for index in months:
+        year, month = divmod(index, 12)
+        key = f"{year:04d}{month+1:02d}"
+        missing = [s for s in SYMBOLS if (key, s) not in present]
+        if missing:
+            absent[key] = missing
+    return dict(months=len(months), full_months=len(months) - len(absent),
+                expected=len(months) * len(SYMBOLS), missing_by_month=absent)
+
+
 def aggregate(frame, month, expected):
     """Stable ordering within each minute. Times in seconds on the server clock."""
     import numpy as np

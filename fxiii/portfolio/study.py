@@ -16,7 +16,7 @@ from . import ARMS, SYMBOLS, VERSION
 from .account import Book
 from .evaluation import Outcomes, paired, score, target
 from .forecast import Panel
-from .market import FILL, NOON, sessions, sources
+from .market import FILL, NOON, coverage, sessions, sources
 
 ROOT = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Fxiii"
 HOME = ROOT / "portfolio"
@@ -80,6 +80,7 @@ def make_plan(home, history, first, start, last, capital, seed, swap_file=None):
         raise ValueError("cost above starting balance")
     swaps = swap_file.read_bytes() if swap_file else None
     read_swaps(swaps)
+    files = sources(history, first, last)
     plan = dict(warmup=first.isoformat(), start=start.isoformat(), last=last.isoformat(),
                 capital=capital, seed=seed, policy=settings, stress=STRESS, arms=ARMS,
                 claim="Rolling currency forecasts improve net JPY vs cash, trend and shuffled signals.",
@@ -89,7 +90,7 @@ def make_plan(home, history, first, start, last, capital, seed, swap_file=None):
                 metric="Net JPY and paired 20-weekday block interval vs each control at all costs.",
                 learning="Matured non-overlapping five-weekday labels only, rolling update.",
                 independent=False, execution=False, dispatch=False,
-                sources=sources(history, first, last), code=fingerprint(),
+                sources=files, coverage=coverage(files, first, last), code=fingerprint(),
                 swaps=digest(swaps) if swaps is not None else None)
     raw = encode(plan)
     key = digest(raw)
@@ -122,8 +123,10 @@ def verify(home, key):
     return folder, plan, read_swaps(swaps)
 
 
-def comparison(accounts, seed):
+def comparison(accounts, seed, missing_months):
     rows, concerns = {}, []
+    if missing_months:
+        concerns.append("incomplete_source_months")
     for factor in STRESS:
         main = accounts["ridge", factor]
         if not main.trades or main.locked or main.flags or main.position:
@@ -147,6 +150,7 @@ def run(days, plan, swaps, write):
     accounts = {(a, k): Book(a, k, plan["capital"], settings["monthly_service_jpy"])
                 for a in ARMS for k in STRESS}
     outcomes, states = Outcomes(), Counter()
+    available = Counter()
     for session in days:
         day = session.day.isoformat()
         quotes = session.snapshot(NOON - 60, close=True)
@@ -154,6 +158,7 @@ def run(days, plan, swaps, write):
         if day < plan["start"]:
             continue
         states[fc.reason] += 1
+        available.update(quotes.keys())
         decisions = [book.step(session, fc, quotes, swaps) for book in accounts.values()]
         outcomes.observe(session.snapshot(FILL), decisions[0]["alternatives"])
         write(dict(day=day, samples=fc.count, last_label=str(fc.latest_end) if fc.latest_end else None,
@@ -166,7 +171,8 @@ def run(days, plan, swaps, write):
                   budget_remaining_jpy_month=settings["monthly_limit_jpy"]-settings["monthly_service_jpy"],
                   counterfactual=outcomes.report(), evidence="exploratory_proxy_quotes",
                   results=[score(b, goal) for b in accounts.values()],
-                  comparison=comparison(accounts, plan["seed"]),
+                  quote_days={s: available[s] for s in SYMBOLS}, coverage=plan["coverage"],
+                  comparison=comparison(accounts, plan["seed"], plan["coverage"]["missing_by_month"]),
                   independent=False, execution=False, dispatch=False, network_calls=0)
     ledger = {f"{a}/{k}": dict(curve=b.curve, trades=b.trades) for (a, k), b in accounts.items()}
     return report, ledger
