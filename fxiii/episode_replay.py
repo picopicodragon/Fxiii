@@ -93,10 +93,13 @@ class Book:
         self.waiting = self.stopped = None
         self.value(self.position.gross(price))
 
+    def partial_units(self,p,why):
+        unit = int(allocation.PAPER.step*allocation.PAPER.size)
+        return (p.units//(2*unit))*unit
+
     def close(self,t,price,why,partial=False):
         p = self.position
-        unit = int(allocation.PAPER.step*allocation.PAPER.size)
-        n = (p.units//(2*unit))*unit if partial else p.units
+        n = self.partial_units(p,why) if partial else p.units
         if not n:
             return
         pnl = p.gross(price)*n/p.units
