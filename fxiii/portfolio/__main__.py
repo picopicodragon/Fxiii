@@ -1,0 +1,36 @@
+"""Local-only portfolio research. Records have no route to an execution service."""
+import argparse
+from datetime import date
+from pathlib import Path
+import time
+
+from .rakuten import observe
+from .study import HISTORY, HOME, ROOT, make_plan, replay
+
+
+def main(argv=None):
+    cli = argparse.ArgumentParser(description="Offline currency portfolio research")
+    modes = cli.add_subparsers(dest="mode", required=True)
+    setup = modes.add_parser("plan", help="pin sources, code, policies and time boundaries")
+    for flag in ("warmup", "start", "last"):
+        setup.add_argument("--" + flag, required=True, type=date.fromisoformat)
+    setup.add_argument("--capital-jpy", type=int, required=True, help="hypothetical trading capital")
+    setup.add_argument("--seed", type=int, required=True)
+    setup.add_argument("--swaps", type=Path, help="realized Rakuten daily swap ledger")
+    simulate = modes.add_parser("replay", help="execute one locked research plan")
+    simulate.add_argument("key")
+    capture = modes.add_parser("observe", help="extract two existing read-only demo snapshots")
+    capture.add_argument("day", type=date.fromisoformat, help="server date")
+    args = cli.parse_args(argv)
+    if args.mode == "plan":
+        print(make_plan(HOME, HISTORY, args.warmup, args.start, args.last,
+                        args.capital_jpy, args.seed, args.swaps))
+    elif args.mode == "replay":
+        replay(HOME, HISTORY, args.key, lambda m: print("month", m, flush=True))
+        print("research only, result sealed")
+    else:
+        print(*observe(HOME, ROOT / "currency.sqlite3", args.day, time.time()))
+
+
+if __name__ == "__main__":
+    main()

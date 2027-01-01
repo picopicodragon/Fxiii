@@ -1,6 +1,13 @@
 # Fxiii
+
+新しい研究経路は **通貨の相対収益を直接予測する方式（v0.8.0）** です。既存の階層やメッシュの選択処理を通さず、8通貨・21ペアの取引費用と円建て損益を比較します。利益は未検証で、デモ・実口座の発注機能はありません。
+
+`python -m fxiii.portfolio --help` で計画作成、オフライン再生、保存済みデモ気配の確認方法を表示します。研究ではPython 3.13、NumPy、pandasを使います。[仕様書](docs/SPECIFICATION.md)に準備条件、比較方法、リスク上限、制約を記載しています。実データと研究設定は手元に保管してください。自動テストはGitHub Actionsで実施します。
+
+## 既存の観測と研究資料
+
 連続非発注観測は `python -m fxiii.forward --spread-cap-pips 2.5`。UIを同時起動する。研究専用AIは承認済みローカル設定に限り `--research-ai` を追加する。既定研究領域に forward.stop を置くと次周期前に終了する。
-Windows向けFX研究・自動売買システムの新規プロジェクト。現在は **v0.4.2 研究専用・発注不可**。自動テストはGitHub Actionsで実施する。
+既存の観測経路は引き続き研究専用・発注不可。
 
 - 唯一の現行仕様: [docs/SPECIFICATION.md](docs/SPECIFICATION.md)
 - 調査・移行判断: [docs/RESEARCH_MIGRATION.md](docs/RESEARCH_MIGRATION.md)
