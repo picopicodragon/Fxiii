@@ -17,7 +17,7 @@ from . import bars
 from .storage import Hold, SCHEMA, Store, describe_gate, digest as file_hash
 
 DAY = timedelta(days=1)
-VERSION = "free-history-1"
+VERSION = "free-history-2"
 
 
 def spans(start, last):

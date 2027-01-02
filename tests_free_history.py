@@ -73,6 +73,17 @@ class HistoryJobs(unittest.TestCase):
             original.write_bytes(b"corrupt")
             self.assertIn("digest",run(self.root,CFG)["state"])
 
+    def test_whole_days_out_of_order_do_not_poison_the_month(self):
+        self.hist("M1","2007","20070704 110000;3;3;3;3;0\n20070703 110000;1;1;1;1;0\n")
+        self.hist("T","200707","20070704 110000000,3,3.1,1\n"
+                  "20070703 110000000,1,1.1,0\n20070703 120000000,2,2.1,1\n")
+        r = run(self.root,dict(CFG,last="2007-07-04"))
+        self.assertEqual(r["pending_quality"],0)
+        self.assertEqual(r["restored"],1)
+        with self.product(r["key"]) as z:
+            self.assertEqual(z["M1"]["c"].tolist(),[1,2,3])
+            self.assertTrue(z["M1"]["verified"].all())
+
     def test_absence_and_ambiguity(self):
         self.assertEqual(run(self.root,CFG)["counts"],{"no_observations":1})
         self.hist("T","200707","20070703 105959000,2,2.1,0\n20070703 100000000,1,1.1,0\n")

@@ -56,6 +56,12 @@ def history_csv(path, symbol, kind, period):
         frame["blocked"] = frame.utc.duplicated(keep=False) | ~checked(frame)
         return frame.drop_duplicates("utc").set_index("utc").sort_index()
 
+    # Some archives contain whole days concatenated out of order. Restore date
+    # blocks first, without destroying the source sequence within each day.
+    if (np.diff(ix) < 0).any():
+        order = np.argsort(ix, kind="stable")
+        frame = frame.iloc[order].copy()
+        key, local = key[order], local[order]
     # Do not collapse the repeated autumn hour into fictitious candles.
     backwards = np.flatnonzero(np.diff(local) < -120) + 1
     unsafe = np.zeros(len(key), dtype=bool)
