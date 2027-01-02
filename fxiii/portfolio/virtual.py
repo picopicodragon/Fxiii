@@ -12,6 +12,7 @@ from struct import unpack
 
 from . import SYMBOLS
 from .decision import ROLL_RESERVE_BP, friction
+from .forecast import LABEL
 from .market import NOON
 
 FACTORS = ("direction", "tail", "transition", "veto", "confidence", "delay", "network", "reverse")
@@ -48,15 +49,17 @@ def presets():
     )]
 
 
-def experiment(profiles, repeats, ablate=(), monthly_ai_jpy=0):
+def experiment(profiles, repeats, ablate=(), monthly_ai_jpy=0, ridge_weight=0.):
     """Validate before reading the archive and again before replay."""
+    if type(ridge_weight) not in (int, float) or not 0 <= ridge_weight < 1:
+        raise ValueError("ridge share must be in [0, 1)")
     if type(monthly_ai_jpy) is not int or monthly_ai_jpy < 0:
         raise ValueError("invalid virtual AI fee")
     if type(repeats) is not int or not 1 <= repeats <= 1024:
         raise ValueError("explicit virtual repeat count required (1..1024)")
     if not isinstance(ablate, (list, tuple)) or any(x not in FACTORS for x in ablate) or len(set(ablate)) != len(ablate):
         raise ValueError("unknown or repeated ablation")
-    if not isinstance(profiles, list) or not profiles or len(profiles)*repeats*(2+len(ablate)) > 4096:
+    if not isinstance(profiles, list) or not profiles or len(profiles)*repeats*(2+len(ablate)+2*bool(ridge_weight)) > 4096:
         raise ValueError("virtual experiment size")
     validated = {}
     for item in profiles:
@@ -78,12 +81,15 @@ def experiment(profiles, repeats, ablate=(), monthly_ai_jpy=0):
             raise ValueError("infeasible directional probabilities")
         validated[p.name] = asdict(p)
     return dict(profiles=list(validated.values()), repeats=repeats, ablate=list(ablate),
-                monthly_ai_jpy=monthly_ai_jpy)
+                monthly_ai_jpy=monthly_ai_jpy, ridge_weight=ridge_weight)
 
 
-def variants(profile, ablate):
+def variants(profile, ablate, ridge_weight=0.):
     yield "full", profile
     yield "blind", profile
+    if ridge_weight:
+        yield "ai_only", profile
+        yield "daily_ridge", profile
     for factor in ablate:
         if factor == "delay":
             p = replace(profile, delay_minutes=0)
@@ -176,7 +182,7 @@ def outcomes(quotes, following, labels):
 @dataclass(frozen=True)
 class View:
     side: int
-    confidence: float
+    confidence: float | None
     alarm: bool
     warning: bool
     expected_bp: float
@@ -220,6 +226,27 @@ def signal(profile, mode, sigma, truth, u, shared):
     edge = max(0., 2*confidence-1) * sigma * .8 * (1.35 if alarm else 1.)
     abstain = "loss_warning" if warning else "low_confidence" if confidence < profile.threshold else ""
     return View(side, confidence, alarm, warning, side*edge, abstain)
+
+
+def integrate(views, symbols, forecast, weight, mode):
+    """Use only known panel predictions. Preserve vetoes even under disagreement."""
+    if not weight or mode == "ai_only" or not symbols:
+        return views
+    ridge = forecast.predictions["ridge"]
+    technical = {s: (ridge[s[:3]]-ridge[s[3:]])/LABEL for s in symbols}
+    if mode == "daily_ridge":
+        return {s: View(1 if edge > 0 else -1 if edge < 0 else 0, None, False, False,
+                        edge, "" if edge else "flat_forecast") for s, edge in technical.items()}
+    result = {}
+    for s, v in views.items():
+        edge = (1-weight)*v.expected_bp + weight*technical[s]
+        if v.abstain:
+            result[s] = v
+        elif v.side*edge <= 0:
+            result[s] = replace(v, abstain="technical_conflict")
+        else:
+            result[s] = replace(v, expected_bp=edge)
+    return result
 
 
 def combine(views, weight):

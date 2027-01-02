@@ -76,6 +76,7 @@ class Book:
         self.flags = Counter()
         self.counts = Counter()
         self.trades, self.curve = [], []
+        self.streamed = Counter()
         self.max_dd = 0.
         self.locked = False
         self.trailing = 0
@@ -229,6 +230,7 @@ class Book:
             if terms:
                 basis = terms["entry"] * terms["units"] * rate(intent.symbol, fills, -1)
                 self.position = Position(**terms, opened=t, basis=basis)
+                self.trailing = 0
                 self.counts["opened"] += 1
             else:
                 self.counts[result] += 1
@@ -258,11 +260,24 @@ class Book:
         return dict(arm=self.arm, stress=self.stress, intent=asdict(intent), result=result,
                     alternatives=audit, equity=terminal, flags=dict(self.flags))
 
+    def drain_settlements(self):
+        """Move settled trades to a streaming ledger, retaining sufficient statistics."""
+        settled, self.trades = self.trades, []
+        for trade in settled:
+            net = trade["net_jpy"]
+            self.streamed["closed"] += 1
+            self.streamed["wins"] += int(net > 0)
+            self.streamed["gain"] += max(net, 0.)
+            self.streamed["draw"] += min(net, 0.)
+            self.streamed["price"] += trade["price_jpy"]
+        return settled
+
     def summary(self):
-        closed = len(self.trades)
+        closed = self.streamed["closed"] + len(self.trades)
         final = self.curve[-1]["equity"]
-        draw = sum(min(t["net_jpy"], 0.) for t in self.trades)
-        gain = sum(max(t["net_jpy"], 0.) for t in self.trades)
+        draw = self.streamed["draw"] + sum(min(t["net_jpy"], 0.) for t in self.trades)
+        gain = self.streamed["gain"] + sum(max(t["net_jpy"], 0.) for t in self.trades)
+        wins = self.streamed["wins"] + sum(t["net_jpy"] > 0 for t in self.trades)
         return dict(arm=self.arm, stress=self.stress, closed=closed,
                     open_position=asdict(self.position) if self.position else None,
                     awaiting_conversion=self.pending_fx,
@@ -271,7 +286,7 @@ class Book:
                     observed_max_drawdown=self.max_dd, locked=self.locked,
                     known_costs_and_reserves=dict(self.costs), limitations=dict(self.flags),
                     counts=dict(self.counts), winning_jpy=gain, losing_jpy=draw,
-                    win_rate=(sum(t["net_jpy"] > 0 for t in self.trades)/closed if closed else None),
+                    win_rate=(wins/closed if closed else None),
                     profit_factor=(gain/-draw if draw else None),
-                    price_net_closed_jpy=sum(t["price_jpy"] for t in self.trades),
+                    price_net_closed_jpy=self.streamed["price"] + sum(t["price_jpy"] for t in self.trades),
                     certified=False, execution=False, dispatch=False)

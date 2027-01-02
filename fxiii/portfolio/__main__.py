@@ -22,6 +22,7 @@ def main(argv=None):
     modes.add_parser("virtual-template", help="print editable simulation profiles, no replay")
     setup.add_argument("--virtual-ai", help="presets or a local JSON profile array")
     setup.add_argument("--repeats", type=int, help="required for virtual AI, paired draws per profile")
+    setup.add_argument("--ridge-weight", type=float, help="optional price-forecast share [0,1), adds two controls")
     setup.add_argument("--ai-cost-jpy", type=int, help="simulated additional monthly fee, default 0")
     setup.add_argument("--ablate", nargs="+", choices=FACTORS, help="one additional contrast per factor")
     simulate = modes.add_parser("replay", help="execute one locked research plan")
@@ -53,8 +54,9 @@ def main(argv=None):
                 cli.error("--virtual-ai requires --repeats")
             profiles = (presets() if args.virtual_ai == "presets" else
                         json.loads(Path(args.virtual_ai).read_text(encoding="utf-8-sig")))
-            config = experiment(profiles, args.repeats, args.ablate or (), args.ai_cost_jpy or 0)
-        elif args.repeats is not None or args.ablate or args.ai_cost_jpy is not None:
+            config = experiment(profiles, args.repeats, args.ablate or (), args.ai_cost_jpy or 0,
+                                args.ridge_weight or 0.)
+        elif args.repeats is not None or args.ablate or args.ai_cost_jpy is not None or args.ridge_weight is not None:
             cli.error("virtual experiment options require --virtual-ai")
         print(make_plan(HOME, HISTORY, args.warmup, args.start, args.last,
                         args.capital_jpy, args.seed, args.swaps, virtual_ai=config))

@@ -249,6 +249,9 @@ class VirtualPortfolio(unittest.TestCase):
                       dict(direction=1, large_hit=0), dict(reverse=1)):
             with self.assertRaises(ValueError):
                 experiment([{**p, **delta}], 2)
+        for weight in (True, -1., 1., float("nan")):
+            with self.assertRaises(ValueError):
+                experiment([p], 1, ridge_weight=weight)
         for args in (([p, p], 1), ([p], 2, ["bad"]), ([p], 2, ["delay"]*2), ([p], 2, [], -1)):
             with self.assertRaises(ValueError):
                 experiment(*args)
@@ -321,13 +324,18 @@ class VirtualPortfolio(unittest.TestCase):
             result = submit(b, later, tape, -1)
             self.assertEqual(result["intent"]["action"], "reverse")
             self.assertEqual(len(b.trades), 1)
+            before = b.summary()
+            settled = b.drain_settlements()
+            self.assertEqual(b.trades, [])
+            self.assertEqual(before, b.summary())
+            self.assertFalse(b.drain_settlements())
             if stopped:
-                self.assertEqual(b.trades[0]["reason"], "stop")
+                self.assertEqual(settled[0]["reason"], "stop")
                 self.assertEqual(result["result"], "interrupted")
                 self.assertIsNone(b.position)
             else:
                 self.assertEqual(b.position.side, -1)
-                self.assertEqual(b.trades[0]["closed"], b.position.opened)
+                self.assertEqual(settled[0]["closed"], b.position.opened)
         tape = candles(DAY)
         b = Book("virtual", 1, 2_000_000, 0)
         self.assertEqual(submit(b, DAY, tape[tape.t != server_day(DAY)+clock], 1)["result"], "missing_fill")
@@ -385,6 +393,37 @@ class VirtualPortfolio(unittest.TestCase):
         self.assertEqual(fewer["virtual_ai"]["results"]["B/full/1"]["net_jpy"]["n"], 1)
         with self.assertRaises(ValueError):
             once(experiment([profile], 1, [], 401))
+
+        # The final move is down. At the preceding decision a pure AI reverses.
+        sessions[-1] = Session(days[-1], {"USDJPY": candles(days[-1], 96.)})
+        hybrid, ledger, rows = once(experiment([profile], 1, [], 100, ridge_weight=.5))
+        h = hybrid["virtual_ai"]
+        self.assertEqual(h["results"]["B/daily_ridge/1"]["monthly_cost_jpy"], 100)
+        self.assertEqual(h["results"]["B/full/1"]["monthly_cost_jpy"], 200)
+        self.assertIn("B/ai_only", h["full_minus_control"]["B/full/1"])
+        self.assertIn("B/daily_ridge", h["full_minus_control"]["B/full/1"])
+        self.assertNotIn("B/daily_ridge", h["diagnostics"])
+        ai = [r for r in rows if r.get("virtual") == "B/ai_only"]
+        settled = [t for r in ai for t in r.get("settlements", {}).get("1", [])]
+        score = ledger["virtual/B/ai_only/1"]["trials"][0]["summary"]
+        self.assertGreater(len(settled), 0)
+        self.assertEqual(len(settled), score["closed"])
+        self.assertAlmostEqual(sum(t["price_jpy"] for t in settled), score["price_net_closed_jpy"])
+        px = [r for r in rows if r.get("virtual") == "B/daily_ridge"]
+        combined = [r for r in rows if r.get("virtual") == "B/full"]
+        self.assertEqual(ai[0]["fill_second"], px[0]["fill_second"])
+        self.assertEqual(px[0]["signals"]["USDJPY"]["expected_bp"], 5.)
+        self.assertAlmostEqual(combined[0]["signals"]["USDJPY"]["expected_bp"],
+                               .5*ai[0]["signals"]["USDJPY"]["expected_bp"]+2.5)
+
+    def test_combination_does_not_override_veto_or_reverse_a_prediction(self):
+        from fxiii.portfolio.virtual import View, integrate
+        views = {"USDJPY": View(1, .8, False, False, 15., ""),
+                 "EURJPY": View(-1, .8, False, True, -10., "loss_warning")}
+        revised = integrate(views, views.keys(), forecast(DAY, -120.), .5, "full")
+        self.assertEqual(revised["USDJPY"].abstain, "technical_conflict")
+        self.assertEqual(revised["EURJPY"], views["EURJPY"])
+        self.assertEqual(integrate(views, views.keys(), forecast(DAY, -120.), .5, "ai_only"), views)
 
 
 if __name__ == "__main__":

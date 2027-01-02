@@ -9,7 +9,7 @@ from . import ARMS
 from .account import Book
 from .evaluation import paired, score
 from .market import FILL, NOON
-from .virtual import Activity, Profile, combine, draws, experiment, outcomes, signal, variants
+from .virtual import Activity, Profile, combine, draws, experiment, integrate, outcomes, signal, variants
 
 
 def ratio(a, b):
@@ -90,6 +90,7 @@ class Suite:
         self.monthly = plan["policy"]["monthly_service_jpy"] + self.config["monthly_ai_jpy"]
         if self.monthly > plan["policy"]["monthly_limit_jpy"] or self.monthly >= plan["capital"]:
             raise ValueError("virtual AI budget or capital exceeded")
+        self.weight = self.config["ridge_weight"]
         self.stresses = stresses
         self.repeats = self.config["repeats"]
         self.activity = Activity()
@@ -101,12 +102,13 @@ class Suite:
         self.opportunities = defaultdict(lambda: defaultdict(Counter))
         self.days = Counter()
         for row in self.config["profiles"]:
-            for mode, p in variants(Profile(**row), self.config["ablate"]):
+            for mode, p in variants(Profile(**row), self.config["ablate"], self.weight):
                 name = p.name + "/" + mode
                 self.arms[name] = mode, p
+                monthly = plan["policy"]["monthly_service_jpy"] if mode == "daily_ridge" else self.monthly
                 for k in stresses:
                     self.books[name, k] = [
-                        Book("virtual/"+name, k, plan["capital"], self.monthly)
+                        Book("virtual/"+name, k, plan["capital"], monthly)
                         for _ in range(self.repeats)]
 
     def step(self, today, following, forecast, quotes, swaps, write):
@@ -133,11 +135,14 @@ class Suite:
             shared = draws(seed, trial, day, "common")[0]
             noise = {s: draws(seed, trial, day, s) for s in facts}
             for name, (mode, profile) in self.arms.items():
-                raw = {s: signal(profile, mode, forecast.sigma[s], fact, noise[s], shared)
-                       for s, fact in facts.items()}
+                raw = {} if mode == "daily_ridge" else {
+                    s: signal(profile, mode, forecast.sigma[s], fact, noise[s], shared)
+                    for s, fact in facts.items()}
                 views = combine({s: v for s, v in raw.items() if v}, profile.network)
-                for s, fact in facts.items():
-                    assess(self.skills[name], views.get(s), fact, forecast.sigma[s])
+                views = integrate(views, facts.keys(), forecast, self.weight, mode)
+                if mode != "daily_ridge":
+                    for s, fact in facts.items():
+                        assess(self.skills[name], views.get(s), fact, forecast.sigma[s])
                 clock = FILL + profile.delay_minutes*60
                 if clock not in fills:
                     fills[clock] = today.snapshot(clock)
@@ -149,13 +154,15 @@ class Suite:
 
     def record(self, today, day, forecast, quotes, swaps, write, trial, name, views,
                facts, clock, fills, closes, reverse):
-        detail = []
+        detail, settlements = [], {}
         for k in self.stresses:
             key = name, k
             book = self.books[key][trial]
             decision = book.step(today, forecast, quotes, swaps, views=views, fill_second=clock,
                                  reverse=reverse, fill_quotes=fills, last_quotes=closes)
             short_curve(book)
+            if book.trades:
+                settlements[str(k)] = book.drain_settlements()
             self.actions[key][decision["intent"]["action"]+"/"+decision["result"]] += 1
             for row in decision["alternatives"]:
                 s = row["symbol"]
@@ -173,6 +180,8 @@ class Suite:
                 detail.append([decision["equity"], decision["intent"]["action"],
                                decision["intent"]["symbol"], decision["result"]])
         record = dict(virtual=name, day=day, trial=trial, fill_second=clock, books=detail)
+        if settlements:
+            record["settlements"] = settlements
         if trial == 0:
             record["signals"] = {s: asdict(v) for s, v in views.items()}
         write(record)
@@ -183,18 +192,19 @@ class Suite:
             name, k = key
             tag = name + "/" + str(k)
             scores = [score(b, goal) for b in books]
-            ledger["virtual/"+tag] = dict(mean_curve=self.curves[key], trials=[
-                dict(trial=i, summary=r, trades=books[i].trades) for i, r in enumerate(scores)])
+            ledger["virtual/"+tag] = dict(mean_curve=self.curves[key],
+                                          settlements="decisions.local.jsonl.gz",
+                                          trials=[dict(trial=i, summary=r) for i, r in enumerate(scores)])
             nets = [r["scenario_net_jpy"] for r in scores]
             results[tag] = dict(
-                net_jpy=distribution(nets),
+                monthly_cost_jpy=books[0].service, net_jpy=distribution(nets),
                 positive_fraction=sum(x is not None and x > 0 for x in nets)/self.repeats,
                 win_rate=distribution([r["win_rate"] for r in scores]),
                 closed=distribution([r["closed"] for r in scores]),
                 drawdown=distribution([b.max_dd for b in books]),
                 annual_percent=distribution([r["scenario_cagr_pct"] for r in scores]),
                 goal_gap=distribution([r["gap_to_objective_pct_points"] for r in scores]),
-                trades_missing=sum(not b.trades for b in books),
+                trades_missing=sum(not r["closed"] for r in scores),
                 incomplete=sum(bool(b.flags or b.position or b.pending_fx or b.locked) for b in books),
                 actions=dict(self.actions[key]),
                 opportunities={reason: dict(v) for reason, v in self.opportunities[key].items()})
@@ -228,7 +238,8 @@ class Suite:
                     system_cost_jpy_month=self.monthly,
                     budget_remaining_jpy_month=self.plan["policy"]["monthly_limit_jpy"]-self.monthly,
                     status="sensitivity_only", config=self.config, days=dict(self.days),
-                    diagnostics={name: diagnostics(self.skills[name]) for name in self.arms},
+                    diagnostics={name: diagnostics(self.skills[name]) for name in self.arms
+                                 if self.arms[name][0] != "daily_ridge"},
                     results=results, full_minus_control=contrasts,
                     positive_median_at_all_costs=frontier,
                     incomplete_months=bool(self.plan["coverage"]["missing_by_month"]),
