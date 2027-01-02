@@ -149,6 +149,8 @@ def comparison(accounts, seed, missing_months):
 
 
 def run(days, plan, swaps, write):
+    from .ability import DailyAbility
+    ability = DailyAbility()
     panel = Panel(plan["seed"])
     settings = policy(plan["policy"])
     goal = settings["annual_goal_percent"]
@@ -166,7 +168,9 @@ def run(days, plan, swaps, write):
         states[fc.reason] += 1
         available.update(quotes.keys())
         decisions = [book.step(session, fc, quotes, swaps) for book in accounts.values()]
-        outcomes.observe(session.snapshot(FILL), decisions[0]["alternatives"])
+        fill = session.snapshot(FILL)
+        outcomes.observe(fill, decisions[0]["alternatives"])
+        ability.observe(day, fill, decisions)
         write(dict(day=day, samples=fc.count, last_label=str(fc.latest_end) if fc.latest_end else None,
                    beta=fc.coefficients, state=fc.reason, predicted_bp=fc.predictions,
                    decisions=decisions))
@@ -175,7 +179,7 @@ def run(days, plan, swaps, write):
     report = dict(version=VERSION, forecast_days=dict(states), objective=target(goal),
                   system_cost_jpy_month=settings["monthly_service_jpy"],
                   budget_remaining_jpy_month=settings["monthly_limit_jpy"]-settings["monthly_service_jpy"],
-                  counterfactual=outcomes.report(), evidence="exploratory_proxy_quotes",
+                  counterfactual=outcomes.report(), capabilities=ability.report(), evidence="exploratory_proxy_quotes",
                   results=[score(b, goal) for b in accounts.values()],
                   quote_days={s: available[s] for s in SYMBOLS}, coverage=plan["coverage"],
                   comparison=comparison(accounts, plan["seed"], plan["coverage"]["missing_by_month"]),

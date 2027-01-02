@@ -9,6 +9,7 @@ from . import fundamentals as fund, public_macro, turning
 from .contracts import finite, require
 from .journal import canonical
 from .turning import STEP
+from .central_bank import CURRENCY
 
 FILE = "transition-v1.sqlite3"
 GRACE = 900
@@ -18,6 +19,9 @@ CREATE TABLE IF NOT EXISTS predictions(
  due INTEGER, path TEXT, status TEXT,
  PRIMARY KEY(symbol,origin,token));
 CREATE INDEX IF NOT EXISTS pending ON predictions(status,due);
+CREATE TABLE IF NOT EXISTS panel_marks(
+ provider TEXT, model TEXT, observation TEXT, symbol TEXT, origin INTEGER,
+ issued REAL, data TEXT, PRIMARY KEY(provider,observation));
 CREATE TABLE IF NOT EXISTS receipts(
  symbol TEXT, origin INTEGER, received REAL, state TEXT, bid REAL, ask REAL,
  PRIMARY KEY(symbol,origin));
@@ -51,7 +55,20 @@ def mature(db, symbol, origin, receipt):
                    (canonical(seq),origin+STEP,"complete" if len(seq)==6 else "pending",key))
 
 
-def observe(db, root, symbol, data, snapshot, now, allow_tf):
+def completed_votes(root, now):
+    path = root/"panel.sqlite3"
+    if not path.is_file():
+        return []
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=.05)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='completions'").fetchone():
+            return []
+        return db.execute("""SELECT c.symbol,c.completed,v.provider,v.model,v.observation,
+            v.vote,v.primary_vote,v.elapsed,v.tokens FROM completions c JOIN votes v
+            USING(provider,layer,observation) WHERE completed BETWEEN ? AND ?
+            AND v.layer='L3' AND v.status='valid'""",(now-120,now)).fetchall()
+
+
+def observe(db, root, symbol, data, snapshot, now, allow_tf, votes=()):
     obs = data["observation"]
     require(obs["symbol"]==symbol and 0 <= now-obs["received"] <= 120
             and 0 < obs["bid"] <= obs["ask"],"stale_quote")
@@ -60,12 +77,19 @@ def observe(db, root, symbol, data, snapshot, now, allow_tf):
     origin = market["origin"]
     require(origin <= obs["origin"] <= obs["received"], "quote_before_bar")
     if now-origin <= GRACE:
-        point = dict(at=now,state=market["state"],bid=obs["bid"],ask=obs["ask"])
+        point = dict(at=now,state=market["state"],bid=obs["bid"],ask=obs["ask"],
+                     move=market["last_move_bp"],pressure=market["pressure"])
         if db.execute("INSERT OR IGNORE INTO receipts VALUES(?,?,?,?,?,?)",
                       (symbol,origin,*point.values())).rowcount:
             mature(db,symbol,origin,point)
     if origin+STEP-now < 300:
         return "too_late"
+    for s,at,name,model,identity,vote,primary,elapsed,tokens in votes:
+        if symbol==s and at<=obs["origin"]:
+            record = dict(vote=vote,primary=primary,completed=at,bid=obs["bid"],ask=obs["ask"],
+                          elapsed=elapsed,tokens=tokens,quote_at=obs["origin"])
+            db.execute("INSERT OR IGNORE INTO panel_marks VALUES(?,?,?,?,?,?,?)",
+                       (name,model,identity,s,origin,now,canonical(record)))
     problems = []
     try:
         ai = turning.interpretation(data.get("macro"),symbol,now)
@@ -89,7 +113,20 @@ def observe(db, root, symbol, data, snapshot, now, allow_tf):
         return "no_update"
     kind = "update" if previous else "initial"
     arms = turning.compare(symbol,market,now,ai,econ,tf)
+    if econ and econ["scheduled"]:
+        schedule = dict(scheduled=econ["scheduled"],releases=[])
+        arms["S"] = turning.forecast(symbol,market,now,data=schedule)
+        if ai:
+            arms["T"] = turning.forecast(symbol,market,now,data=schedule,ai=ai)
+    if econ and ai:
+        arms["F"] = turning.forecast(symbol,market,now,ai=ai,data=econ)
+        if tf:
+            arms["G"] = turning.forecast(symbol,market,now,ai=ai,data=econ,tf=tf)
+    events = [v for v in snapshot.get("calendar") or [] if econ and
+              v["scheduled"] in econ["scheduled"] and v["observed"]<=now
+              and CURRENCY.get(v["source"]) in (symbol[:3],symbol[3:])]
     row = dict(market=market,ai=ai,economics=econ,tf=tf,arms=arms,
+               events=events, version=2, quote_at=obs["origin"],
                bid=obs["bid"],ask=obs["ask"],received=obs["received"],
                observation_id=obs["id"],issues=problems,calibrated=False,dispatch=False)
     db.execute("INSERT INTO predictions VALUES(?,?,?,?,?,?,?,'[]','pending')",
@@ -112,9 +149,14 @@ def capture(runtime, claimed, now, allow_tf=False):
         db.executescript(SCHEMA)
         stats["censored"] = db.execute("""UPDATE predictions SET status='gap'
             WHERE status='pending' AND due<?""",(now-GRACE,)).rowcount
+        try:
+            votes = completed_votes(runtime.root,now) if claimed else []
+        except (OSError,sqlite3.Error):
+            votes = []
+            stats["panel_unavailable"] += 1
         for symbol,(_,data) in claimed.items():
             try:
-                stats[observe(db,runtime.root,symbol,data,snapshot,now,allow_tf)] += 1
+                stats[observe(db,runtime.root,symbol,data,snapshot,now,allow_tf,votes)] += 1
             except (KeyError,TypeError,ValueError,ArithmeticError,IndexError):
                 stats["missing_or_invalid"] += 1
         active = {}
@@ -131,4 +173,6 @@ def capture(runtime, claimed, now, allow_tf=False):
                                   cutoffs=[arm["drivers"][n-1]["until"] for n in turning.WINDOWS],
                                   valid_until=ai["valid_until"] if use=="D" else None,
                                   destination=arm["destination"],available=sorted(row["arms"]))
-    return dict(status="shadow",counts=dict(stats),latest=active,calibrated=False,dispatch=False)
+    from .portfolio.ability import TARGETS
+    return dict(status="shadow",counts=dict(stats),latest=active,calibrated=False,
+                capability_targets=TARGETS,dispatch=False)

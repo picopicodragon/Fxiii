@@ -7,7 +7,7 @@ from .derived.universe import CURRENCIES
 from .journal import canonical
 
 VERSION = 1
-PROMPT = 3
+PROMPT = 4
 TF = ("m15","h1","h4","d1","w1")
 SIGNED = ("policy","tightening","stance_change","policy_gap","growth","growth_delta","inflation",
           "jobs","consumption","trade","fiscal","risk_on","expectations","spillover","pressure",*TF)
@@ -106,8 +106,10 @@ def project(record, past=()):
         if items:
             x.update(published=max(r["published"] for r in items),received=max(r["observed"] for r in items),
                      official_fraction=mean(int(r["official"]) for r in items))
-        if c=="USD":
-            x["next_event"]=min((r["scheduled"] for r in data["calendar"] or [] if r["scheduled"]>at),default=None)
+        if c in ("USD","EUR"):
+            from .central_bank import CURRENCY
+            x["next_event"]=min((r["scheduled"] for r in data["calendar"] or []
+                                 if CURRENCY.get(r.get("source","BLS"))==c and r["scheduled"]>at),default=None)
         releases=sorted((r for r in data["releases"] if r["currency"]==c),key=lambda r:r["published"])
         for r in releases:
             if r["indicator"].casefold() in ("policy rate","policy_rate","政策金利") and r["unit"] in ("%","pct"):

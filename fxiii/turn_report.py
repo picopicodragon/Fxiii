@@ -7,6 +7,7 @@ import sqlite3
 from statistics import fmean
 
 from .turn_watch import FILE
+from .ability_report import capabilities
 from .turning import STATES, WINDOWS
 
 
@@ -66,6 +67,8 @@ def report(root):
     groups = defaultdict(list)
     coverage = Counter()
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        db.execute("BEGIN")
+        result["capabilities"] = capabilities(root,db)
         for issued,kind,raw,out,status in db.execute(
                 "SELECT issued,kind,data,path,status FROM predictions ORDER BY issued"):
             row = json.loads(raw)
@@ -79,7 +82,7 @@ def report(root):
                 continue
             scores = {arm:score(row,path_rows,p) for arm,p in arms.items()}
             # Restrict each contrast to identical opportunities. Updates are separate.
-            cohorts = ["A","AB","AC","AD","CD","DE","ABCDE"]
+            cohorts = ["A","AB","AC","AD","CD","AS","ST","CF","DE","FG","ABCDE"]
             for cohort in cohorts:
                 if not set(cohort)<=set(arms):
                     continue
