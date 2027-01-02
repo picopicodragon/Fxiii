@@ -29,15 +29,15 @@ CREATE TABLE IF NOT EXISTS control(id INTEGER PRIMARY KEY,state TEXT,until_at RE
 """
 
 
-def location(symbol,t):
-    if symbol not in DIRECT or t<FIRST or t%3600:
+def location(symbol,t,*,first=FIRST):
+    if symbol not in DIRECT or t<first or t%3600:
         raise ValueError("invalid_request")
     d=datetime.fromtimestamp(t,timezone.utc)
     return f"/datafeed/{symbol}/{d.year}/{d.month-1:02}/{d.day:02}/{d.hour:02}h_ticks.bi5"
 
 
-def decode(symbol,t,raw):
-    location(symbol,t)
+def decode(symbol,t,raw,*,first=FIRST):
+    location(symbol,t,first=first)
     dec=lzma.LZMADecompressor(memlimit=96*1024**2)
     buf=dec.decompress(raw,max_length=32*1024**2)
     if not dec.eof or dec.unused_data or not buf or len(buf)%20:

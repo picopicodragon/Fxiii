@@ -128,6 +128,13 @@ def fetch(symbol,kind,period):
     warmup=kind=="M1" and period=="2009"
     if symbol not in PAIRS or kind not in ("T","M1") or not (warmup or re.fullmatch(r"20[12]\d(0[1-9]|1[0-2])?",period)):
         raise ValueError("scope")
+    return fetch_archive(symbol,kind,period)
+
+
+def fetch_archive(symbol,kind,period):
+    """Explicit free-history import, including the pre-2010 training interval."""
+    if symbol not in PAIRS or kind not in ("T","M1") or not re.fullmatch(r"20\d\d(0[1-9]|1[0-2])?",period):
+        raise ValueError("scope")
     mode="tick-data-quotes" if kind=="T" else "1-minute-bar-quotes"
     date=period[:4]+("/"+str(int(period[4:])) if len(period)==6 else "")
     url=f"{HOST}/download-free-forex-historical-data/?/ascii/{mode}/{symbol.lower()}/{date}"
