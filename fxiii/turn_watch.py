@@ -79,8 +79,9 @@ def observe(db, root, symbol, data, snapshot, now, allow_tf, votes=()):
     if now-origin <= GRACE:
         point = dict(at=now,state=market["state"],bid=obs["bid"],ask=obs["ask"],
                      move=market["last_move_bp"],pressure=market["pressure"])
-        if db.execute("INSERT OR IGNORE INTO receipts VALUES(?,?,?,?,?,?)",
-                      (symbol,origin,*point.values())).rowcount:
+        if db.execute("""INSERT OR IGNORE INTO receipts(symbol,origin,received,state,bid,ask)
+                          VALUES(?,?,?,?,?,?)""",
+                      (symbol,origin,now,market["state"],obs["bid"],obs["ask"])).rowcount:
             mature(db,symbol,origin,point)
     if origin+STEP-now < 300:
         return "too_late"
