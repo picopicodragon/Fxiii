@@ -41,6 +41,7 @@ class Forecast:
     sigma: dict
     coefficients: tuple
     reason: str
+    correlations: dict | None = None
 
 
 def next_day(day):
@@ -73,6 +74,22 @@ def features(panel):
     sigma = {s: max(10., stdev(a-b for a, b in zip(moves[s[:3]], moves[s[3:]])))
              for s in SYMBOLS}
     return x, sigma
+
+
+def correlations(panel):
+    """Pair returns from the same adjacent observations as volatility."""
+    import numpy as np
+    changes = [{c: b[c]-a[c] for c in CURRENCIES}
+               for a, b in zip(panel[-22:-1], panel[-21:]) if a is not None and b is not None]
+    if len(changes) < 15:
+        return {}
+    x = np.array([[d[s[:3]]-d[s[3:]] for d in changes] for s in SYMBOLS])
+    x -= x.mean(axis=1, keepdims=True)
+    length = np.linalg.norm(x, axis=1)
+    x /= np.where(length > 0, length, 1.)[:, None]
+    cross = np.clip(x @ x.T, -1., 1.)
+    return {s: {t: float(cross[i,j]) for j,t in enumerate(SYMBOLS) if length[j]}
+            for i,s in enumerate(SYMBOLS) if length[i]}
 
 
 def fit(blocks):
@@ -133,4 +150,4 @@ class Panel:
         pred = {c: v - mean for c, v in pred.items()}
         trend = {c: (current[c] - self.rows[-22][c]) * LABEL / 21 for c in CURRENCIES}
         arms = dict(ridge=pred, momentum=trend, permuted=shuffle(day, pred, self.seed))
-        return Forecast(day, count, end, arms, sigma, self.beta, "ready")
+        return Forecast(day, count, end, arms, sigma, self.beta, "ready", correlations(list(self.rows)))

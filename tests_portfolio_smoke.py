@@ -597,5 +597,180 @@ class CapacityStudy(unittest.TestCase):
         self.assertIn("closed_ex_gap_nonpositive",r["reasons"])
 
 
+class DecisionReplay(unittest.TestCase):
+    def rules(self, **changes):
+        return dict(dict(gap_policy="evidence",sizing="fixed",alert="warning",ranking="expected"),**changes)
+
+    def book(self, side=1, gap_stop=False, **changes):
+        b = Book("virtual",1,1_000_000,0,rules=self.rules(**changes),gap_stop=gap_stop)
+        b.position = Position("USDJPY",side,1000,100.,100.-side,server_day(DAY),100000.)
+        return b
+
+    def missing(self, n=6, high=100.1, low=99.9):
+        tape = candles(DAY)
+        hints = np.rec.fromarrays([tape.t[:n],np.full(n,low),np.full(n,high)],
+                                  names="t,low,high")
+        return Session(DAY,{"USDJPY":tape[n:]},{"USDJPY":hints})
+
+    def test_bid_only_has_no_execution_and_cannot_clear_short(self):
+        from fxiii.portfolio.quality import Quality
+        session = self.missing()
+        self.assertIsNone(session.at("USDJPY",session.grid[0]))
+        audit = Quality()
+        audit.observe(session)
+        report = audit.report()
+        counts = report["by_symbol"]["USDJPY"]
+        self.assertEqual((counts["bid_only"],counts["longest"],counts["extended_windows"]),(6,6,1))
+        self.assertEqual(report["closed_per_pair"]+report["scheduled_per_pair"],1440)
+        self.assertEqual(report["by_server_hour"]["USDJPY/00"]["bid_only"],6)
+        long = self.book()
+        long.guard(session,0,NOON)
+        self.assertIsNotNone(long.position)
+        self.assertEqual(long.counts["bid_stop_clear"],6)
+        for b in (self.book(-1),self.book(1,gap_stop=True),self.book(1,gap_policy="liquidate")):
+            b.guard(session,0,NOON)
+            self.assertEqual(b.trades[0]["closed"],session.grid[6])
+            self.assertEqual(b.trades[0]["reason"],"gap")
+        for side in (1,-1):
+            b = self.book(side)
+            evidence = self.missing(high=102.,low=98.)
+            b.guard(evidence,0,NOON)
+            self.assertEqual(b.trades[0]["due"],"bid_stop")
+            self.assertLess(b.trades[0]["net_jpy"],-1000)
+            self.assertEqual(b.trades[0]["closed"],session.grid[6])
+
+    def test_open_gap_is_prefix_causal_across_noon_and_delay(self):
+        tape = candles(DAY)
+        zero = server_day(DAY)
+        tape = tape[(tape.t < zero+NOON-4*60) | (tape.t >= zero+NOON+2*60)]
+        s = Session(DAY,{"USDJPY":tape})
+        b = self.book()
+        b.guard(s,0,NOON)
+        self.assertFalse(b.position.due)
+        b.guard(s,NOON,FILL)
+        self.assertFalse(b.position.due)
+        b.guard(s,FILL,FILL+60)
+        self.assertEqual(b.position.due,"gap")
+        self.assertFalse(b.trades)
+        b.guard(s,FILL+60,86400)
+        self.assertEqual(b.trades[0]["closed"],zero+NOON+2*60)
+        b = self.book(gap_policy="hold")
+        b.guard(s,0,86400)
+        self.assertTrue(b.flags["unresolved_hold"])
+        self.assertIsNotNone(b.position)
+        tape.bl[tape.t == zero+NOON+3*60] = 98.
+        b = self.book(gap_policy="hold")
+        b.guard(Session(DAY,{"USDJPY":tape}),0,86400)
+        self.assertEqual(b.trades[0]["reason"],"stop")
+
+    def test_auxiliary_mark_never_repairs_official_terminal_or_conversion(self):
+        from fxiii.portfolio.quality import stale_mark
+        tape = candles(DAY)
+        b = self.book()
+        b.position.symbol = "NZDUSD"
+        for n,expect in [(2,2),(5,5),(6,None)]:
+            s = Session(DAY,{"NZDUSD":tape[:-1],"USDJPY":tape[:-n]})
+            aux = stale_mark(b,s)
+            self.assertEqual(aux["age_minutes"] if aux else None,expect)
+            self.assertIsNone(b.mark(s.snapshot(86040, close=True)))
+        b.position.due = "gap"
+        self.assertIsNone(stale_mark(b,Session(DAY,{"NZDUSD":tape,"USDJPY":tape})))
+
+    def test_prepared_price_only_and_conflicting_rows_remain_separate(self):
+        from fxiii.mt4_bars import utc_time
+        from fxiii.portfolio.prepared import load
+        import json
+        a = np.zeros(3,dtype=[("t","i8"),("utc","i8"),("src","i8"),("price","f8",4),
+                              ("bid","f8",4),("ask","f8",4),("ambiguous","?"),
+                              ("valid","?"),("bad","i8"),("n","i8")])
+        a["t"] = trading_minutes(DAY)[:3]
+        a["utc"] = [utc_time(int(t)) for t in a["t"]]
+        a["src"] = 202404090010 + np.arange(3)
+        a["price"] = [100,102,98,100]
+        a["ambiguous"][1] = True
+        a["bid"][2] = a["price"][2]
+        a["ask"][2] = a["bid"][2]+.01
+        a["n"][2] = 1
+        a["valid"][2] = True
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            meta = json.dumps(dict(symbol="USDJPY",execution=False,month="202404"))
+            np.savez(path/"sample.npz",M1=a,meta=meta)
+            item = ("USDJPY","202404","sample.npz",None)
+            row,quotes,_,hints = load(path,item,evidence=True)
+            self.assertEqual(row,load(path,item)[0])
+            self.assertEqual((len(quotes),len(hints)),(1,2))
+            self.assertEqual(hints["low"][0],98)
+            self.assertTrue(np.isnan(hints["low"][1]))
+
+    def test_shadow_alternative_veto_and_unfilled_have_separate_denominators(self):
+        from fxiii.portfolio.alternatives import Comparisons
+        from fxiii.portfolio.virtual import View
+        from fxiii.portfolio.forecast import next_day
+        d = next_day(DAY)
+        today = Session(DAY,{s:candles(DAY) for s in ("EURJPY","USDJPY","GBPJPY")})
+        tomorrow = Session(d,{s:candles(d,mid) for s,mid in
+                              (("EURJPY",101.),("USDJPY",102.),("GBPJPY",99.))})
+        views = {s:View(1,.8,False,s=="GBPJPY",edge,"loss_warning" if s=="GBPJPY" else "")
+                 for s,edge in (("EURJPY",40.),("USDJPY",30.),("GBPJPY",35.))}
+        b = Book("virtual",1,1_000_000,0,rules=self.rules())
+        fills = today.snapshot(FILL)
+        decision = b.step(today,forecast(DAY,20.),today.snapshot(NOON-60,True),{},views=views)
+        original = b.summary()
+        tracker = Comparisons()
+        pair = tracker.observe(decision,today,tomorrow,fills,FILL,1,{},self.rules())
+        self.assertEqual(b.summary(),original)
+        self.assertEqual(pair["policy"]["symbol"],"EURJPY")
+        self.assertEqual(pair["alternative"]["symbol"],"USDJPY")
+        self.assertEqual(pair["rejected"]["symbol"],"GBPJPY")
+        self.assertTrue(pair["alternative"]["reserve"])
+        self.assertGreater(pair["alternative"]["net_jpy"],pair["policy"]["net_jpy"])
+        self.assertLess(pair["rejected"]["net_jpy"],0)
+        self.assertEqual(tracker.report()["entry/alternative"]["alternative_better"],1)
+        self.assertEqual(tracker.report()["entry/loss_warning"]["assumed_swap"],1)
+        del fills["USDJPY"]
+        pair = tracker.observe(decision,today,tomorrow,fills,FILL,1,{},self.rules())
+        self.assertEqual(pair["alternative"]["status"],"missing_fill")
+        self.assertNotIn("net_jpy",pair["alternative"])
+        self.assertEqual(tracker.report()["entry/alternative"]["not_comparable"],1)
+
+    def test_joint_design_seals_market_groups_and_private_reports(self):
+        from unittest.mock import patch
+        from fxiii.portfolio.sensitivity import decision_template, configuration
+        d = decision_template()
+        d.update(levels=dict(alert=["dual"],ranking=["payoff"]),crosses=[["ranking","alert"]])
+        d["base"].update(direction=1.,large_hit=1.,loss_recall=0.,winner_veto=0.,
+                         sizing="adaptive",network=0.,ridge_weight=0.)
+        dates = [DAY]
+        for _ in range(12):
+            dates.append(next_day(dates[-1]))
+        def update(panel,day,quotes,prices):
+            panel.last = day
+            return forecast(day,25.)
+        def market(*args):
+            for j,day in enumerate(dates):
+                yield Session(day,{s:candles(day,100.+j*.05) for s in ANCHORS})
+        with TemporaryDirectory() as folder, patch.object(Panel,"update",update), \
+                patch("fxiii.portfolio.study.sessions",side_effect=market), \
+                patch("fxiii.portfolio.study.sources",return_value=[]), \
+                patch("fxiii.portfolio.study.coverage",return_value={"missing_by_month":{}}):
+            root = Path(folder)
+            (root/"policy.local.json").write_bytes(encode(dict(
+                monthly_service_jpy=0,monthly_limit_jpy=5000,annual_goal_percent=100)))
+            key = make_plan(root,root,date(2022,1,3),DAY,dates[-1],1_000_000,37,
+                            virtual_ai=configuration(d,2))
+            result = replay(root,root,key)
+            self.assertEqual(len(result["cells"]),4)
+            self.assertEqual(result["quality"]["by_symbol"]["USDJPY"]["quoted"],
+                             sum(len(trading_minutes(day)) for day in dates))
+            rec = result["cells"]["S0003"]["costs"]["1"]
+            study = rec["full"]["study"]
+            self.assertGreater(study["skill"]["counts"]["scored"],32)
+            self.assertTrue(study["paired_candidates"])
+            self.assertTrue(study["risk"]["totals"]["exposed_days"])
+            self.assertFalse(rec["fully_observed"])
+            self.assertFalse(result["fully_observed_screened"])
+            self.assertFalse(result["execution"] or result["network_calls"] or result["dispatch"])
+
 if __name__ == "__main__":
     unittest.main()

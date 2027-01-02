@@ -3,6 +3,11 @@ from itertools import combinations, product
 from math import prod
 
 from .virtual import experiment, presets
+from .quality import POLICIES
+from .risk import SIZING
+from .opportunity import ALERTS, RANKINGS
+
+DECISIONS = dict(gap_policy=POLICIES, sizing=SIZING, alert=ALERTS, ranking=RANKINGS)
 
 # A higher value means a more demanding capability, except on the negative axes.
 SKILL = {"direction": 1, "large_hit": 1, "transition_recall": 1, "loss_recall": 1,
@@ -28,8 +33,26 @@ def template():
         min_positive=.75, min_priced=.95)
 
 
+def decision_template():
+    """Include single changes, loss/winner trade-offs, and joint policy comparisons."""
+    d = template()
+    d["base"].update(gap_policy="evidence", sizing="fixed", alert="warning", ranking="expected")
+    d["levels"] = dict(direction=d["levels"]["direction"],
+                       loss_recall=[0., .40, .55, .70, .90, .95],
+                       winner_veto=d["levels"]["winner_veto"],
+                       delay_minutes=[0, 30, 120], **{k:list(v) for k,v in DECISIONS.items()})
+    d["crosses"] = [["loss_recall","winner_veto","alert"], ["direction","loss_recall"],
+                    ["sizing","ranking","alert"], ["gap_policy","sizing"],
+                    ["direction","sizing"], ["gap_policy","ranking"],
+                    ["delay_minutes","alert"]]
+    return d
+
+
 def _validate(row):
     p = row.copy()
+    for name, choices in DECISIONS.items():
+        if name in p and p.pop(name) not in choices:
+            raise ValueError("unknown decision policy: " + name)
     method = p.pop("fusion")
     weight = p.pop("ridge_weight")
     if method not in FUSIONS:
@@ -41,7 +64,8 @@ def expand(design):
     if not isinstance(design, dict) or set(design) != set(template()):
         raise ValueError("sensitivity design schema")
     base, levels, crosses = (design[k] for k in ("base", "levels", "crosses"))
-    if not isinstance(base, dict) or set(base) != set(template()["base"]):
+    fields = set(template()["base"])
+    if not isinstance(base, dict) or set(base) not in (fields, fields | set(DECISIONS)):
         raise ValueError("complete reference profile required")
     _validate(base)
     for key in ("min_positive", "min_priced"):
@@ -114,7 +138,7 @@ def batch_plan(plan, cells):
     profiles, rules = [], {}
     for name, cell in cells.items():
         p = dict(cell["settings"], name=name)
-        rules[name] = {k: p.pop(k) for k in ("ridge_weight", "fusion")}
+        rules[name] = {k: p.pop(k) for k in ("ridge_weight", "fusion", *DECISIONS) if k in p}
         profiles.append(p)
     batch = experiment(profiles, config["repeats"], monthly_ai_jpy=config["monthly_ai_jpy"])
     return dict(plan, virtual_ai=batch, _cells=rules)
@@ -276,14 +300,30 @@ def batches(home, history, key, plan, swaps, progress):
         ledger = json.loads((dest/"ledgers.local.json").read_bytes())
         collect(batch, ledger, STRESS, design)
         virtual = summary["virtual_ai"]
+        if virtual.get("decision_rules") != chunk["_cells"]:
+            raise ValueError("mismatched policies")
         for name, cell in batch.items():
             cell["diagnostics"] = virtual["diagnostics"][name+"/full"]
+            if "gap_policy" in cell["settings"]:
+                for factor, cost in cell["costs"].items():
+                    for mode in ("full", "blind", "daily_ridge", "gap_stop"):
+                        stats = virtual["results"][f"{name}/{mode}/{factor}"]
+                        cost[mode]["study"] = stats["study"]
+                    cost["uncertainty"] = {
+                        m:cost[m]["study"]["unresolved"] for m in
+                        ("full","blind","daily_ridge","gap_stop")}
+                    cost["fully_observed"] = not any(cost["uncertainty"].values())
             for k, row in cell["costs"].items():
                 tag = name+"/full/"+k
                 stats = virtual["results"][tag]
                 for field in ("closed", "win_rate", "drawdown", "annual_percent", "goal_gap"):
                     row["full"][field] = stats[field]
                 row["paired"] = virtual["full_minus_control"][tag]
+        if "gap_policy" in design["base"]:
+            if start == 0:
+                quality = summary["quality"]
+            elif summary["quality"] != quality:
+                raise ValueError("market coverage changed across batches")
         for name, rec in ledger.items():
             if name.startswith("virtual/"):
                 days = {d["day"] for d in rec["mean_curve"] if d["equity"] is not None}
@@ -307,6 +347,11 @@ def batches(home, history, key, plan, swaps, progress):
                   execution=False, dispatch=False, network_calls=0, parts=parts,
                   coverage=plan["coverage"], config=config, last_common_day=last_common,
                   common_days=len(common), **analyze(cells, STRESS, design))
+    if "gap_policy" in design["base"]:
+        report.update(quality=quality, fully_observed_screened=[
+            n for n in report["screened"]
+            if all(r["fully_observed"] for r in cells[n]["costs"].values())
+            and not plan["coverage"]["missing_by_month"]])
     with TemporaryDirectory(dir=root) as tmp:
         (Path(tmp)/"summary.local.json").write_bytes(encode(report))
         Path(tmp).rename(root/"result")

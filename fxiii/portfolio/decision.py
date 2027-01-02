@@ -53,12 +53,15 @@ class Intent:
     stop_bp: float = 0.
     reference: float = 0.
     gross_bp: float = 0.
+    risk_scale: float = 1.
 
 
-def capacity(symbol, q, quotes, equity, peak, opening, stop_bp, stress, days=LABEL):
+def capacity(symbol, q, quotes, equity, peak, opening, stop_bp, stress, days=LABEL, scale=1.):
     if not all(isfinite(v) and v > 0 for v in (equity, peak, opening, stop_bp)):
         return 0
-    room = min(equity * RISK, equity - opening * (1 - DAILY_LOSS),
+    if not 0 < scale <= 1:
+        return 0
+    room = min(equity * RISK * scale, equity - opening * (1 - DAILY_LOSS),
                equity - peak * (1 - DRAWDOWN))
     # Include adverse rounding of the stop, crossing and slippage in the reserve.
     unit = max(q.ask, price(q, 1, stress)) * rate(symbol, quotes, -1.)
@@ -69,7 +72,9 @@ def capacity(symbol, q, quotes, equity, peak, opening, stop_bp, stress, days=LAB
     return max(0, floor(allowed / UNITS)) * UNITS
 
 
-def prepare(arm, forecast, quotes, equity, peak, opening, position, stress, *, views=None, reverse=False):
+def prepare(arm, forecast, quotes, equity, peak, opening, position, stress, *, views=None, reverse=False,
+            risk=None, estimates=None, alert="warning", ranking="expected", draw=0.):
+    from .opportunity import choose, score
     """Use the completed observation only. Keep rejected opportunities in the audit."""
     if arm == "cash":
         return Intent("flat", "cash"), []
@@ -97,8 +102,22 @@ def prepare(arm, forecast, quotes, equity, peak, opening, position, stress, *, v
             continue
         cost = stress * (friction(q) + ROLL_RESERVE_BP * days)
         edge = abs(expected) - cost
-        units = capacity(s, q, quotes, equity, peak, opening, stop, stress, days)
+        scale = 1.
+        estimate = estimates.get(s) if estimates else None
+        if risk:
+            scale, factors = risk.allocation(forecast, s, views[s], views[s].side, equity, peak, DRAWDOWN)
+            row.update(risk_scale=scale, factors=factors, reference=q.mid)
+            if estimate is not None:
+                row.update(loss_probability=estimate.loss_probability, gain_bp=estimate.gain_bp,
+                           loss_bp=estimate.loss_bp, learned_n=estimate.observations, learned_days=estimate.days)
+        units = capacity(s, q, quotes, equity, peak, opening, stop, stress, days, scale)
         row.update(cost_bp=cost, edge_bp=edge, units=units)
+        if risk:
+            row["feasible"] = bool(q.width <= MAX_SPREAD_BP and edge > 0 and units > 0)
+            row["cash_per_bp"] = units * q.mid * rate(s, quotes, 1.) / 10000
+            if not units and scale < 1.:
+                row["size_reduced_to_zero"] = bool(capacity(
+                    s, q, quotes, equity, peak, opening, stop, stress, days))
         if views is not None and views[s].abstain:
             row["reason"] = views[s].abstain
         elif q.width > MAX_SPREAD_BP:
@@ -107,12 +126,20 @@ def prepare(arm, forecast, quotes, equity, peak, opening, position, stress, *, v
             row["reason"] = "cost"
         elif units == 0:
             row["reason"] = "size"
+        elif alert == "dual" and estimate is not None and estimate.net <= 0:
+            row["reason"] = "expected_loss"
         else:
             row["reason"] = "occupied" if position else "alternative"
             # Compare expected yen after rounding, per shared account.
             value = units * q.mid * rate(s, quotes, 1.) * edge / 10000
             row["expected_jpy"] = value
-            candidates.append((value, s, row))
+            priority = score(row, ranking)
+            if risk:
+                row["priority"] = priority
+            if priority > 0:
+                candidates.append((priority, s, row))
+            else:
+                row["reason"] = "cash_preferred"
     if position:
         s = position.symbol
         if views is not None:
@@ -124,6 +151,9 @@ def prepare(arm, forecast, quotes, equity, peak, opening, position, stress, *, v
             if view.abstain:
                 return Intent("hold", "no_revision", s), audit
             remaining = position.side * view.expected_bp
+            if (remaining > 0 and alert == "dual" and estimates and
+                    estimates.get(s) is not None and estimates[s].net <= 0):
+                return Intent("exit", "expected_loss", s), audit
             if remaining > stress * ROLL_RESERVE_BP:
                 return Intent("hold", "edge_remaining", s), audit
             if reverse and remaining < 0:
@@ -131,7 +161,8 @@ def prepare(arm, forecast, quotes, equity, peak, opening, position, stress, *, v
                     if symbol==s:
                         row["reason"] = "reverse"
                         return Intent("reverse", "opposite_edge", s, -position.side, row["units"],
-                                      row["stop_bp"], quotes[s].mid, abs(remaining)), audit
+                                      row["stop_bp"], quotes[s].mid, abs(remaining),
+                                      row.get("risk_scale", 1.)), audit
             return Intent("exit", "edge_lost", s), audit
         remaining = position.side * (signals[s[:3]] - signals[s[3:]])
         if remaining <= stress * ROLL_RESERVE_BP * LABEL:
@@ -139,10 +170,11 @@ def prepare(arm, forecast, quotes, equity, peak, opening, position, stress, *, v
         return Intent("hold", "edge_remaining", s), audit
     if not candidates:
         return Intent("flat", "no_feasible_edge"), audit
-    _, s, best = max(candidates)
+    _, s, best = choose(candidates, ranking, draw) if risk else max(candidates)
     best["reason"] = "chosen"
     return Intent("enter", "positive_net", s, 1 if best["expected_bp"] > 0 else -1,
-                  best["units"], best["stop_bp"], quotes[s].mid, abs(best["expected_bp"])), audit
+                  best["units"], best["stop_bp"], quotes[s].mid, abs(best["expected_bp"]),
+                  best.get("risk_scale", 1.)), audit
 
 
 def fill_terms(intent, quotes, equity, peak, opening, stress, days=LABEL):
@@ -155,7 +187,7 @@ def fill_terms(intent, quotes, equity, peak, opening, stress, days=LABEL):
     moved = intent.side * (q.mid / intent.reference - 1) * 10000
     if abs(moved) >= intent.stop_bp or intent.gross_bp - max(moved, 0.) <= stress * (friction(q) + days * ROLL_RESERVE_BP):
         return None, "edge_expired"
-    size = min(intent.units, capacity(s, q, quotes, equity, peak, opening, intent.stop_bp, stress, days))
+    size = min(intent.units, capacity(s, q, quotes, equity, peak, opening, intent.stop_bp, stress, days, intent.risk_scale))
     if not size:
         return None, "below_minimum"
     entry = price(q, intent.side, stress)
