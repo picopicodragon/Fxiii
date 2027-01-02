@@ -21,9 +21,19 @@ def main(argv=None):
     simulate.add_argument("key")
     capture = modes.add_parser("observe", help="extract two existing read-only demo snapshots")
     capture.add_argument("day", type=date.fromisoformat, help="server date")
+    prepare = modes.add_parser("prepare", help="pin local repaired inputs for future research plans")
+    inputs = prepare.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--archive", help="local repair directory name inside history")
+    inputs.add_argument("--job", help="completed HistData history key")
+    prepare.add_argument("--start", type=date.fromisoformat, required=True)
+    prepare.add_argument("--activate", action="store_true")
     from .history import configure
     configure(modes.add_parser("history", help="prepare free, isolated historical data"))
     args = cli.parse_args(argv)
+    if args.mode == "prepare":
+        from .prepared import build
+        print(build(HISTORY,args.archive,args.job,args.start,args.activate))
+        return
     if args.mode == "history":
         return args.action(args)
     if args.mode == "plan":

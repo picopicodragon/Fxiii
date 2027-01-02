@@ -13,6 +13,7 @@ import re
 import sys
 
 from . import ARMS, SYMBOLS, VERSION
+from . import prepared
 from .account import Book
 from .evaluation import Outcomes, paired, score, target
 from .forecast import Panel
@@ -80,7 +81,11 @@ def make_plan(home, history, first, start, last, capital, seed, swap_file=None):
         raise ValueError("cost above starting balance")
     swaps = swap_file.read_bytes() if swap_file else None
     read_swaps(swaps)
-    files = sources(history, first, last)
+    if (history/prepared.HOME/"current").exists():
+        files, inventory = prepared.selected(history,first,last,start)
+    else:
+        files = sources(history, first, last)
+        inventory = coverage(files,first,last)
     plan = dict(warmup=first.isoformat(), start=start.isoformat(), last=last.isoformat(),
                 capital=capital, seed=seed, policy=settings, stress=STRESS, arms=ARMS,
                 claim="Rolling currency forecasts improve net JPY vs cash, trend and shuffled signals.",
@@ -90,7 +95,7 @@ def make_plan(home, history, first, start, last, capital, seed, swap_file=None):
                 metric="Net JPY and paired 20-weekday block interval vs each control at all costs.",
                 learning="Matured non-overlapping five-weekday labels only, rolling update.",
                 independent=False, execution=False, dispatch=False,
-                sources=files, coverage=coverage(files, first, last), code=fingerprint(),
+                sources=files, coverage=inventory, code=fingerprint(),
                 swaps=digest(swaps) if swaps is not None else None)
     raw = encode(plan)
     key = digest(raw)
@@ -154,7 +159,8 @@ def run(days, plan, swaps, write):
     for session in days:
         day = session.day.isoformat()
         quotes = session.snapshot(NOON - 60, close=True)
-        fc = panel.update(session.day, quotes)
+        prices = getattr(session,"training_prices",{}) if day < plan["start"] else {}
+        fc = panel.update(session.day, quotes, prices)
         if day < plan["start"]:
             continue
         states[fc.reason] += 1
@@ -184,7 +190,8 @@ def replay(home, history, key, progress=None):
     result = folder / "result"
     if result.exists():
         raise FileExistsError("result already sealed")
-    days = sessions(history, p["sources"], first, last, progress)
+    reader = prepared.sessions if "catalog" in p["coverage"] else sessions
+    days = reader(history, p["sources"], first, last, progress)
     with TemporaryDirectory(dir=folder) as work:
         tmp = Path(work)
         audit = tmp / "decisions.local.jsonl.gz"
