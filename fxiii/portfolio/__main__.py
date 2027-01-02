@@ -21,7 +21,11 @@ def main(argv=None):
     simulate.add_argument("key")
     capture = modes.add_parser("observe", help="extract two existing read-only demo snapshots")
     capture.add_argument("day", type=date.fromisoformat, help="server date")
+    from .history import configure
+    configure(modes.add_parser("history", help="prepare free, isolated historical data"))
     args = cli.parse_args(argv)
+    if args.mode == "history":
+        return args.action(args)
     if args.mode == "plan":
         print(make_plan(HOME, HISTORY, args.warmup, args.start, args.last,
                         args.capital_jpy, args.seed, args.swaps))

@@ -31,5 +31,6 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: numpy==2.2.6 pandas==2.2.3
           python -m tests_portfolio_smoke -v
+          python -m tests_free_history -v
       - name: Check dashboard syntax
         run: node --check fxiii/static/app.js
