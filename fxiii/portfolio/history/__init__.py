@@ -23,7 +23,7 @@ def configure(cli):
 
 
 def execute(args):
-    from .pipeline import connect, plan, run, summary
+    from .pipeline import connect, plan, report, run, summary
     home = ROOT/"free-history"
     if args.operation not in ("run","resume") and (args.online or args.wait or args.retry_missing):
         raise SystemExit("network flags only apply to run/resume")
@@ -35,7 +35,7 @@ def execute(args):
         with closing(connect(home)) as db:
             if args.operation=="status":
                 keys = [args.key] if args.key else [x[0] for x in db.execute("select run from runs")]
-                print(json.dumps([summary(db,key) for key in keys],indent=2))
+                print(json.dumps([report(db,key,home) if args.key else summary(db,key) for key in keys],indent=2))
                 return
             row = db.execute("select config from runs where run=?",(args.key,)).fetchone()
             if not row:

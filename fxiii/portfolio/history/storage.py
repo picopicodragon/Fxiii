@@ -1,6 +1,6 @@
 """Only fixed, free HTTPS services. A single cross-process lock protects each provider."""
 from contextlib import contextmanager, ExitStack, closing
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import http.client
 import math
@@ -15,7 +15,6 @@ from zipfile import BadZipFile
 from ... import history as h, dukascopy as du
 from .bars import FIRST
 
-SOURCES = ("histdata", "forexite", "dukascopy")
 GAP = dict(histdata=3, forexite=2, dukascopy=6)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cache(source, item, path, digest, state, updated, PRIMARY KEY(source,item));
@@ -121,6 +120,15 @@ def backoff(state, errors, server=0):
     return max(delay, math.ceil(server))
 
 
+def describe_gate(gate):
+    if not gate:
+        return None
+    state, due, errors = gate
+    return dict(state=state, errors=errors,
+                earliest_utc=datetime.fromtimestamp(due, timezone.utc).isoformat(timespec="seconds")
+                if due < 253402300799 else None)
+
+
 def digest(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
@@ -133,7 +141,7 @@ class Store:
         self.online, self.wait, self.refresh = online, wait, refresh
         self.known, self.seen = {}, {}
         self.pause = self.home/(source+".pause")
-        self.missing = set()
+        self.unavailable = 0
         for item, path, key, checked in legacy(root, source):
             if checked or item not in self.known:
                 self.known[item] = (path, key)
@@ -232,13 +240,15 @@ class Store:
             errors += 1
             self.set_gate(now+backoff(state, errors, server), errors, state, item)
             self.record(item, state)
-            if state == "invalid" or (state.startswith("http_4") and state not in ("http_429","http_408")):
+            if state == "invalid":
+                return None
+            if state.startswith("http_4") and state not in ("http_429","http_408"):
                 raise Hold(state)
 
     def get(self, item):
-        self.check()
         if item in self.seen:
             return self.seen[item]
+        self.check()
         row = self.db.execute("select path,digest,state from cache where source=? and item=?",
                               (self.source,item)).fetchone()
         loc = self.known.get(item)
@@ -253,6 +263,6 @@ class Store:
         elif self.online and (self.refresh or not row or row[2] not in ("unlisted","http_404","empty")):
             result = self.acquire(item)
         if not result:
-            self.missing.add(item)
+            self.unavailable += 1
         self.seen[item] = result
         return result

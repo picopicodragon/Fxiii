@@ -14,7 +14,7 @@ import pandas as pd
 
 from ...history import digest
 from . import bars
-from .storage import Hold, SCHEMA, Store, digest as file_hash
+from .storage import Hold, SCHEMA, Store, describe_gate, digest as file_hash
 
 DAY = timedelta(days=1)
 VERSION = "free-history-1"
@@ -155,6 +155,8 @@ def cell(store, reference, cfg, run, s, start, last, shared):
                 info[name] = int(m[name].sum())
         else:
             info.update(bars.compare(base.loc[~base.blocked & ~base.conflict], m))
+            m.loc[m.index.isin(base.index), "candidate"] = False
+            info["candidates"] = int(m.candidate.sum())
         meta = dict(version=VERSION,feed=feed,symbol=s,first=str(start),last=str(last),
                     origin=pins,stats=info,execution=False,partial_boundaries=True)
         publish(path,meta,bars.frames(m))
@@ -166,7 +168,13 @@ def cell(store, reference, cfg, run, s, start, last, shared):
 
 
 def plan(cfg):
+    from . import FEEDS, PAIRS
+    if (cfg["source"] not in FEEDS or not cfg["symbols"] or not set(cfg["symbols"]) <= set(PAIRS)
+            or len(set(cfg["symbols"])) != len(cfg["symbols"])):
+        raise ValueError("history scope")
     first,last = map(date.fromisoformat, (cfg["start"],cfg["last"]))
+    if not date(2000,1,1) <= first <= last < datetime.now(timezone.utc).date():
+        raise ValueError("closed UTC interval")
     pieces = list(spans(first,last))
     return dict(key=token([VERSION,cfg])[:20],config=cfg,expected=len(pieces)*len(cfg["symbols"]))
 
@@ -181,7 +189,10 @@ def summary(db, key):
                               where run=? group by 1""", (key,)))
     gate = db.execute("select state,due,failures from gate where source=?", (source,)).fetchone()
     return dict(key=key,source=source,state=state,expected=expected,processed=sum(counts.values()),
-                counts=counts,gate=gate,
+                percent=round(100*sum(counts.values())/expected,2),counts=counts,gate=describe_gate(gate),
+                pending_quality=db.execute("""select count(*) from products where run=? and
+                    (json_extract(stats,'$.conflict')>0 or json_extract(stats,'$.blocked')>0
+                    or json_extract(stats,'$.price_only')>0)""",(key,)).fetchone()[0],
                 restored=db.execute("select coalesce(sum(json_extract(stats,'$.restored')),0) from products where run=?",
                                     (key,)).fetchone()[0])
 
@@ -227,7 +238,8 @@ def run(root,cfg,*,online=False,wait=False,retry=False,resume=False):
                         print(json.dumps(summary(db,key)),flush=True)
                     store.seen.clear()
                     reference.seen.clear()
-                if set(summary(db,key)["counts"]) - {"formed"} or store.missing:
+                results = summary(db,key)
+                if set(results["counts"]) - {"formed"} or store.unavailable or results["pending_quality"]:
                     state = "review"
             except Hold as exc:
                 state = str(exc)
@@ -239,4 +251,20 @@ def run(root,cfg,*,online=False,wait=False,retry=False,resume=False):
             finally:
                 with db:
                     db.execute("update runs set state=? where run=?", (state,key))
-            return summary(db,key)
+            return report(db,key,home)
+
+
+def report(db, key, home):
+    """Publish the actual outputs of this job only, never a stale filename glob."""
+    result = summary(db,key)
+    cfg = db.execute("select config from runs where run=?", (key,)).fetchone()[0]
+    result["config"] = json.loads(cfg)
+    records = db.execute("select symbol,month,path,stats from products where run=? order by month,symbol",(key,))
+    destination = home/("coverage-"+key+".local.json")
+    temporary = destination.with_suffix("."+str(os.getpid())+".part")
+    with temporary.open("w", encoding="utf8") as stream:
+        json.dump(dict(**result, products=[
+            dict(symbol=s,month=p,file=f,**json.loads(v)) for s,p,f,v in records
+        ]), stream, indent=2, allow_nan=False)
+    os.replace(temporary,destination)
+    return result

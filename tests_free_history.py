@@ -128,6 +128,46 @@ class HistoryJobs(unittest.TestCase):
                         again.get("USDJPY/2")
                     self.assertEqual(get.call_count,1)
 
+    def test_forexite_cache_no_implicit_online_resume(self):
+        cfg = dict(CFG,source="forexite")
+        def reply(source, item, wait):
+            self.assertEqual(source,"forexite")
+            day = item.replace("-","")
+            return archive("day.txt",f"T,D,T,O,H,L,C\nAUDCAD,{day},120100,1,2,1,1.5\n")
+        with patch.object(storage,"download",side_effect=reply) as get, patch.dict(storage.GAP,forexite=0):
+            result = run(self.root,cfg,online=True)
+            self.assertEqual(get.call_count,2)
+        with patch.object(storage,"download",side_effect=AssertionError):
+            again = run(self.root,cfg,resume=True)
+            self.assertEqual(again["key"],result["key"])
+            self.assertEqual(again["percent"],100)
+            report = json.loads((self.home/f"coverage-{again['key']}.local.json").read_text())
+            self.assertEqual(report["products"][0]["minutes"],1)
+            self.assertTrue((self.home/report["products"][0]["file"]).is_file())
+        with storage.lock(self.home/"forexite.lock"):
+            with self.assertRaises(storage.Hold):
+                run(self.root,cfg,online=True)
+
+    def test_quarantine_does_not_block_other_symbols(self):
+        self.hist("M1","2007","20070703 250000;1;1;1;1;0\n")
+        job = run(self.root,dict(CFG,symbols=["AUDCAD","EURUSD"]))
+        self.assertEqual(job["counts"],{"quarantined":1,"no_observations":1})
+        self.assertEqual(job["state"],"review")
+
+    def test_skip_verified_hour(self):
+        from fxiii.portfolio.history.pipeline import hours
+        from unittest.mock import Mock
+        day = date(2007,7,3)
+        base = pd.DataFrame({"verified":True},index=seconds(day)+60*np.arange(60))
+        store = Mock()
+        store.get.return_value = None
+        list(hours(store,"AUDCAD",day,day,base))
+        self.assertEqual(store.get.call_count,23)
+        base.iloc[1,0] = False
+        store.reset_mock()
+        list(hours(store,"AUDCAD",day,day,base))
+        self.assertEqual(store.get.call_count,24)
+
     def test_redirect_only_same_resource_and_https(self):
         path = "/datafeed/AUDCAD/2007/06/03/00h_ticks.bi5"
         item = "AUDCAD/"+str(seconds(date(2007,7,3)))
