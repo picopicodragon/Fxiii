@@ -12,6 +12,9 @@ from .study import HISTORY, HOME, ROOT, make_plan, replay
 def main(argv=None):
     cli = argparse.ArgumentParser(description="Offline currency portfolio research")
     modes = cli.add_subparsers(dest="mode", required=True)
+    audit = modes.add_parser("quality", help="audit prepared quotes without running a simulation")
+    for flag in ("start", "last"):
+        audit.add_argument("--"+flag, required=True, type=date.fromisoformat)
     setup = modes.add_parser("plan", help="pin sources, code, policies and time boundaries")
     for flag in ("warmup", "start", "last"):
         setup.add_argument("--" + flag, required=True, type=date.fromisoformat)
@@ -19,7 +22,8 @@ def main(argv=None):
     setup.add_argument("--seed", type=int, required=True)
     setup.add_argument("--swaps", type=Path, help="realized Rakuten daily swap ledger")
     from .virtual import FACTORS, experiment, presets
-    from .sensitivity import configuration, template
+    from .sensitivity import configuration, template, decision_template
+    modes.add_parser("decision-template", help="joint gap, risk, loss and opportunity design")
     modes.add_parser("sensitivity-template", help="print editable levels and crossed axes")
     preview = modes.add_parser("sensitivity-size", help="show scope without loading history")
     preview.add_argument("design", type=Path)
@@ -44,8 +48,9 @@ def main(argv=None):
     from .history import configure
     configure(modes.add_parser("history", help="prepare free, isolated historical data"))
     args = cli.parse_args(argv)
-    if args.mode == "sensitivity-template":
-        print(json.dumps(template(), indent=2))
+    if args.mode in ("sensitivity-template", "decision-template"):
+        design = template if args.mode == "sensitivity-template" else decision_template
+        print(json.dumps(design(), indent=2))
         return
     if args.mode == "sensitivity-size":
         config = configuration(json.loads(args.design.read_text(encoding="utf-8-sig")), args.repeats)
@@ -55,6 +60,10 @@ def main(argv=None):
         return
     if args.mode == "virtual-template":
         print(json.dumps(presets(), indent=2))
+        return
+    if args.mode == "quality":
+        from .quality import inventory
+        print(inventory(HOME, HISTORY, args.start, args.last))
         return
     if args.mode == "prepare":
         from .prepared import build

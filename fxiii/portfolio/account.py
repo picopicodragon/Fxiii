@@ -8,6 +8,8 @@ from .decision import (ROLL_RESERVE_BP, SLIP_BP, DAILY_LOSS, DRAWDOWN, Intent, f
 from .market import NOON, FILL
 from .forecast import LABEL, Quote
 from .rakuten import lots
+from .quality import protective_event, stale_mark
+from .risk import Risk
 
 
 @dataclass
@@ -66,7 +68,10 @@ def first_event(session, p, begin, end, trailing=0):
 
 
 class Book:
-    def __init__(self, arm, stress, capital, service, *, gap_stop=False):
+    def __init__(self, arm, stress, capital, service, *, gap_stop=False, rules=None):
+        self.rules = rules
+        self.risk = Risk(rules["sizing"]) if rules else None
+        self.auxiliary_mark = None
         self.gap_stop = gap_stop
         self.arm, self.stress = arm, stress
         self.capital = self.cash = self.peak = self.opening = self.equity = capital
@@ -109,7 +114,7 @@ class Book:
         p = self.position
         ref = p.symbol[3:] + "JPY"
         value = price(q, -p.side, self.stress)
-        if reason == "stop" or (self.gap_stop and reason == "gap"):
+        if reason == "stop" or p.due == "bid_stop" or (self.gap_stop and reason == "gap"):
             # A gap uses the worse executable open, not the stop threshold.
             extra = (self.stress - 1) * q.width / 2 + self.stress * SLIP_BP
             at_stop = p.stop * (1 - p.side * extra / 10000)
@@ -136,6 +141,8 @@ class Book:
         self.trades.append(dict(**pending, converted=t, price_jpy=pnl,
                                 net_jpy=pnl + pending["carry"]))
         self.pending_fx = None
+        if self.risk:
+            self.risk.settled(self.trades[-1])
         self.observe(self.cash)
 
     def guard(self, session, begin, end):
@@ -143,10 +150,21 @@ class Book:
         if not p:
             return
         if not p.due:
-            event, missing, self.trailing = first_event(session, p, begin, end, self.trailing)
-            self.counts["short_gap_minutes"] += missing
-            if missing:
-                self.flags["uncertain_stop_windows"] += 1
+            if self.rules:
+                policy = "liquidate" if self.gap_stop else self.rules["gap_policy"]
+                event, obs = protective_event(session, p, begin, end, policy)
+                self.counts.update(obs)
+                if obs.get("cross_held_minutes"):
+                    self.flags["indirect_support"] += 1
+                if obs.get("unresolved_held_minutes"):
+                    self.flags["unresolved_hold"] += 1
+                if obs.get("short_gap_minutes"):
+                    self.flags["uncertain_stop_windows"] += 1
+            else:
+                event, missing, self.trailing = first_event(session, p, begin, end, self.trailing)
+                self.counts["short_gap_minutes"] += missing
+                if missing:
+                    self.flags["uncertain_stop_windows"] += 1
             if event is None:
                 return
             reason, t, q = event
@@ -154,14 +172,14 @@ class Book:
                 self.close(session, t, q, "stop")
                 return
             self.flags["unobserved_position"] += 1
-            p.due = "gap"
+            p.due = reason
             begin = t - session.zero
         # Explicit provisional liquidation. These books cannot qualify.
         _, rows = session.path(p.symbol, begin, end)
         if rows is not None and len(rows):
             r = rows[0]
             q = Quote(float(r["bo"]), float(r["ao"]))
-            self.close(session, int(r["t"]), q, p.due)
+            self.close(session, int(r["t"]), q, "gap" if p.due == "bid_stop" else p.due)
 
     def rollover(self, day, swaps):
         p = self.position
@@ -177,7 +195,7 @@ class Book:
         self.cash += amount
 
     def step(self, session, forecast, quotes, swaps, *, views=None, fill_second=FILL,
-             reverse=False, fill_quotes=None, last_quotes=None):
+             reverse=False, fill_quotes=None, last_quotes=None, estimates=None, draw=0.):
         if not FILL <= fill_second < 86400 or fill_second % 60:
             raise ValueError("invalid response clock")
         day = session.day
@@ -188,7 +206,8 @@ class Book:
             self.cash -= self.service
             self.costs["service_jpy"] += self.service
             self.month = month
-        held = self.position is not None or self.pending_fx is not None
+        exposed = self.position is not None
+        held = exposed or self.pending_fx is not None
         self.guard(session, 0, NOON)
         self.settle(quotes, session.zero + NOON)
         mark = self.mark(quotes)
@@ -205,12 +224,19 @@ class Book:
             intent, audit = Intent("hold", "unpriced"), []
         else:
             intent, audit = prepare(self.arm, forecast, quotes, mark, self.peak,
-                                    self.opening, self.position, self.stress, views=views, reverse=reverse)
+                                    self.opening, self.position, self.stress, views=views, reverse=reverse,
+                                    risk=self.risk, estimates=estimates, draw=draw,
+                                    alert=self.rules["alert"] if self.rules else "warning",
+                                    ranking=self.rules["ranking"] if self.rules else "expected")
+        if self.risk:
+            self.risk.stats["size_reduced_to_zero"] += sum(
+                int(r.get("size_reduced_to_zero", False)) for r in audit if r["reason"] == "size")
         self.counts[intent.reason] += 1
         self.guard(session, NOON, fill_second)
         result = "unchanged"
         fills = session.snapshot(fill_second) if fill_quotes is None else fill_quotes
         t = session.zero + fill_second
+        entry_context = None
         reenter = False
         if intent.action in ("exit","reverse") and self.position and not self.position.due:
             q = fills.get(self.position.symbol)
@@ -225,6 +251,8 @@ class Book:
                            and self.equity>self.opening*(1-DAILY_LOSS))
         elif intent.action=="reverse":
             result = "interrupted"
+        if self.rules and not held and intent.action in ("flat", "enter") and audit:
+            entry_context = (self.cash, self.peak, self.opening)
         if intent.action == "enter" or reenter:
             terms, result = fill_terms(intent, fills, self.cash, self.peak, self.opening,
                                        self.stress, days=1 if views is not None else LABEL)
@@ -245,6 +273,10 @@ class Book:
             self.settle(last, int(session.grid[-1]) + 60)
         terminal = self.mark(last)
         self.observe(terminal)
+        if self.risk:
+            self.auxiliary_mark = stale_mark(self, session) if terminal is None else None
+            self.risk.end(terminal, self.peak, exposed or result == "paper",
+                          result == "paper", bool(len(session.grid)))
         self.curve.append(dict(day=day.isoformat(), equity=terminal))
         # Retain the opportunity even when a risk limit precludes a new position.
         if not audit and views is not None:
@@ -259,6 +291,7 @@ class Book:
                 if row["reason"] in ("chosen","reverse"):
                     row["reason"] = "unfilled_" + result
         return dict(arm=self.arm, stress=self.stress, intent=asdict(intent), result=result,
+                    entry_context=entry_context,
                     alternatives=audit, equity=terminal, flags=dict(self.flags))
 
     def drain_settlements(self):
@@ -283,6 +316,8 @@ class Book:
         gain = self.streamed["gain"] + sum(max(t["net_jpy"], 0.) for t in self.trades)
         wins = self.streamed["wins"] + sum(t["net_jpy"] > 0 for t in self.trades)
         return dict(arm=self.arm, stress=self.stress, closed=closed,
+                    auxiliary_mark=self.auxiliary_mark,
+                    risk=self.risk.report() if self.risk else None,
                     open_position=asdict(self.position) if self.position else None,
                     awaiting_conversion=self.pending_fx,
                     end_liquidation_estimate_jpy=final,

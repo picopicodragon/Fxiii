@@ -1,5 +1,15 @@
 # 調査・移行判断記録（2026-12-27）
 
+## v0.8.7　気配品質・数量・選択の研究資料
+
+- [HistDataのデータ仕様と空白の説明](https://www.histdata.com/f-a-q/) と [同社の配信サイトのFAQ](https://ftpsite.histdata.com/f-a-q/) に合わせ、M1はBidの証拠に限定する。未更新と原本欠損の識別には限界がある。Askを固定スプレッドで作る案を退けた。
+- [楽天MT4の取引時間](https://www.rakuten-sec.co.jp/web/fx/mt4/session.html) と [取引ルール](https://www.rakuten-sec.co.jp/web/fx/mt4/rule.html) を照合。既存の時間帯・夏時間・数量単位、両側気配と遅延後の再検査を維持する。公表日程だけでは過去の全例外休場や実際の流動性を証明できない。[BISのポンド急変調査](https://www.bis.org/publications/sterling-flash-event-7-october-2016) の時間帯に関する指摘を踏まえ、時間帯別集計を採用した。特定時間帯の一律除外は保留。
+- [Moreira・Muirの変動率に応じた配分研究](https://www.nber.org/papers/w22208) から高変動時の縮小を比較に入れた。FXの特定ペアでの改善は未検証。下落・連敗と相関を使う係数、期間、損失上限は本研究の仮定。元の安全上限を超える増額は行わない。
+- [scikit-learnの費用に応じた判断閾値](https://scikit-learn.org/stable/modules/classification_threshold.html) と [選択的分類の研究](https://proceedings.neurips.cc/paper/2017/file/4a8423d5e91fda00bb7e46540e2b0cf1-Paper.pdf) を参考に、損失の推定、判定、見送りで失う利益、対象割合を分離した。独立同分布に依存する性能保証は転用しない。時系列順で確定した結果を使い、外部モデルの追加や再学習サービスへの送信は行わない。
+- Dot #1の同一時刻の対照、費用の完全性、候補外・見送り・欠測の区別を採用。取得時点を保証できない外部金利や相場急変後の集計は予測入力から除外する。既存の研究枝に新しい未統合提案は確認されなかった。
+
+- [Itoほか、外国為替の三角取引と執行リスク](https://www.nber.org/papers/w26706) を参照。同じ分に複数の換算経路が存在しても同時約定可能性や元ペアの実価格を保証できない。間接価格は保有継続の仮説の照合に限定し、執行や終値に置き換えない。
+
 ## 2026-12-28 追加照合
 固定e1fd145の exit_research_v2.mature / exit_reason と edge_study.mature / reason を参照。既存の部分決済関数を共通化し、旧保存済み仮想入口以降を fxiii.exit_replay で照合。旧判定の thesis_at は記録を使用。edge/exit_v2 の独立原理や既存候補由来の方向生成、FOCUS・SKIPの予約と除外、PRICE_TRENDの由来、キャリー再構成は別途検証が必要なため pending を維持。
 

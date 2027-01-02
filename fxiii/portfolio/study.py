@@ -115,6 +115,12 @@ def make_plan(home, history, first, start, last, capital, seed, swap_file=None, 
                     counterexample="Observed profit is explained by gaps, fees or an assumed confidence signal.",
                     metric="Paired factorial differences, closed ex-gap and adverse-stop accounts across all fees.",
                     reject="Missed coverage, weak controls, nonpositive stressed results or materially unknown paths.")
+        if "gap_policy" in virtual_ai["design"]["base"]:
+            plan.update(claim="Sizing and two-sided selection improve stressed JPY without hiding missed gains.",
+                        reason="Detecting unprofitable signals can also remove large winners.",
+                        counterexample="The advantage vanishes against paired alternatives or gap stress.",
+                        learning="Mature weekly price blocks and past next-noon opportunity outcomes only.",
+                        metric="Paired net JPY, opportunity loss, avoided loss, coverage, drawdown and turnover.")
     raw = encode(plan)
     key = digest(raw)
     folder = home / key
@@ -183,11 +189,15 @@ def run(days, plan, swaps, write):
     from .simulation import Suite
     from .virtual import windows
     suite = Suite(plan, STRESS) if "virtual_ai" in plan else None
+    from .quality import Quality
+    quality = Quality() if suite and suite.enhanced else None
     for session, following in windows(days, suite is not None):
         day = session.day.isoformat()
         quotes = session.snapshot(NOON - 60, close=True)
         prices = getattr(session,"training_prices",{}) if day < plan["start"] else {}
         fc = panel.update(session.day, quotes, prices)
+        if quality and day >= plan["start"]:
+            quality.observe(session)
         if suite is not None:
             suite.step(session, following, fc, quotes, swaps, write)
         if day < plan["start"]:
@@ -214,6 +224,8 @@ def run(days, plan, swaps, write):
     ledger = {f"{a}/{k}": dict(curve=b.curve, trades=b.trades) for (a, k), b in accounts.items()}
     if suite is not None:
         report["virtual_ai"] = suite.finish(accounts, goal, ledger)
+    if quality:
+        report["quality"] = quality.report()
     return report, ledger
 
 

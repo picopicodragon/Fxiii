@@ -34,7 +34,7 @@ def valid(a):
             & (a.max(axis=1)==a[:,1]) & (a.min(axis=1)==a[:,2]))
 
 
-def load(root, item):
+def load(root, item, *, evidence=False):
     import numpy as np
     s, p, name, expected = item
     raw = validate_path(root,name).read_bytes()
@@ -87,7 +87,20 @@ def load(root, item):
     marks = [(int(t[i]//86400),float((bid[i,3]+ask[i,3])/2 if both[i] else price[i]),
               bool(both[i])) for i in np.flatnonzero(noon)]
     row = [s,p,name,key,len(table),int(safe.sum()),int((both & restored).sum()),len(t)]
-    return row,table,marks
+    if not evidence:
+        return row,table,marks
+    # Retain only non-executable minutes. The repaired format keeps the
+    # original M1 price separately from OHLC derived from the tick stream.
+    original = a["price"] if "price" in a.dtype.names else bid
+    usable = safe & valid(original) & ~restored
+    if "bad" in a.dtype.names:
+        usable &= a["bad"] == 0
+    if "bad_quotes" in a.dtype.names:
+        usable &= ~(a["bad_quotes"] > 0)
+    absent = ~both
+    hints = np.rec.fromarrays([t[absent], np.where(usable, original[:,2], np.nan)[absent],
+                               np.where(usable, original[:,1], np.nan)[absent]], names="t,low,high")
+    return row,table,marks,hints
 
 
 def inputs(root, archive, job):
@@ -204,7 +217,7 @@ def selected(root, first, last, start):
 def sessions(root, records, first, last, progress=None):
     import numpy as np
     day,month = first,None
-    tables, closes = {},{}
+    tables, closes, evidence = {}, {}, {}
     first_load = True
     while day<=last:
         period = day.strftime("%Y%m")
@@ -214,14 +227,22 @@ def sessions(root, records, first, last, progress=None):
             month = period
             cut = server_day(day)
             tables = {s:a[a["t"]>=cut].copy() for s,a in tables.items() if len(a) and a["t"][-1]>=cut}
+            evidence = {s:a[a["t"] >= cut].copy() for s,a in evidence.items() if len(a) and a["t"][-1]>=cut}
             closes = {d:m for d,m in closes.items() if d>=cut//86400}
             for rec in records:
                 s,p = rec[:2]
                 if p!=period and not (first_load and p<period):
                     continue
-                row,a,prices = load(root,rec[:4])
+                row,a,prices,hints = load(root,rec[:4], evidence=True)
                 if row!=rec:
                     raise ValueError("input metadata changed")
+                hints = hints[hints["t"]>=cut]
+                if len(hints):
+                    if s in evidence:
+                        if hints["t"][0] <= evidence[s]["t"][-1]:
+                            raise ValueError("overlapping M1 evidence")
+                        hints = np.concatenate([evidence[s],hints])
+                    evidence[s] = hints
                 a = a[a["t"]>=cut]
                 if len(a):
                     if s in tables:
@@ -233,7 +254,7 @@ def sessions(root, records, first, last, progress=None):
                     if not both and d>=cut//86400:
                         closes.setdefault(d,{})[s]=price
             first_load = False
-        session = Session(day,tables)
+        session = Session(day, tables, evidence)
         session.training_prices = closes.get(server_day(day)//86400,{})
         yield session
         day = next_day(day)

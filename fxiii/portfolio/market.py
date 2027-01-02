@@ -119,11 +119,12 @@ def trading_minutes(day):
 
 
 class Session:
-    def __init__(self, day, tables):
+    def __init__(self, day, tables, evidence=None):
         self.day = day
         self.zero = server_day(day)
         self.grid = trading_minutes(day)
         self.tables = tables
+        self.evidence = evidence or {}
 
     def at(self, s, t, close=False):
         a = self.tables.get(s)
@@ -149,6 +150,9 @@ class Session:
         if a is None or not len(t):
             return t, None
         rows = a[a["t"].searchsorted(t[0]):a["t"].searchsorted(t[-1], side="right")]
+        if len(rows) and t[-1] - t[0] != (len(t)-1)*60:
+            import numpy as np
+            rows = rows[np.isin(rows["t"], t)]
         return t, rows
 
 
