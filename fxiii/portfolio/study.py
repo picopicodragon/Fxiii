@@ -77,8 +77,8 @@ def make_plan(home, history, first, start, last, capital, seed, swap_file=None, 
     if type(capital) is not int or not 0 < capital <= 10**12 or type(seed) is not int:
         raise ValueError("research capital or seed")
     if virtual_ai is not None:
-        from .virtual import experiment
-        virtual_ai = experiment(**virtual_ai)
+        from .sensitivity import normalize
+        virtual_ai = normalize(virtual_ai)
     settings = policy(json.loads((home / "policy.local.json").read_text(encoding="utf-8-sig")))
     monthly = settings["monthly_service_jpy"] + (virtual_ai["monthly_ai_jpy"] if virtual_ai else 0)
     if monthly > settings["monthly_limit_jpy"]:
@@ -110,6 +110,11 @@ def make_plan(home, history, first, start, last, capital, seed, swap_file=None, 
                     counterexample="Good hit rates can lose to missed winners, correlated errors and turnover.",
                     reject="Missing quotes, unresolved costs, locks, nonpositive or unclear net and paired deltas.",
                     metric="Paired net JPY, block intervals, drawdown, opportunity costs, achieved skill and ablations.")
+    if virtual_ai and "design" in virtual_ai:
+        plan.update(claim="Recognizing skilled opportunities and avoiding losses can compensate for weak direction.",
+                    counterexample="Observed profit is explained by gaps, fees or an assumed confidence signal.",
+                    metric="Paired factorial differences, closed ex-gap and adverse-stop accounts across all fees.",
+                    reject="Missed coverage, weak controls, nonpositive stressed results or materially unknown paths.")
     raw = encode(plan)
     key = digest(raw)
     folder = home / key
@@ -131,8 +136,8 @@ def verify(home, key):
     if plan["code"] != fingerprint():
         raise ValueError("implementation or runtime changed")
     if "virtual_ai" in plan:
-        from .virtual import experiment
-        if experiment(**plan["virtual_ai"]) != plan["virtual_ai"]:
+        from .sensitivity import normalize
+        if normalize(plan["virtual_ai"]) != plan["virtual_ai"]:
             raise ValueError("virtual experiment changed")
     settings = policy(json.loads((home / "policy.local.json").read_text(encoding="utf-8-sig")))
     if settings != plan["policy"]:
@@ -214,6 +219,13 @@ def run(days, plan, swaps, write):
 
 def replay(home, history, key, progress=None):
     folder, p, swaps = verify(home, key)
+    if "design" in p.get("virtual_ai", {}):
+        from .sensitivity import batches
+        return batches(home, history, key, p, swaps, progress)
+    return seal(folder, history, key, p, swaps, progress)
+
+
+def seal(folder, history, key, p, swaps, progress):
     first, last = map(date.fromisoformat, (p["warmup"], p["last"]))
     result = folder / "result"
     if result.exists():
@@ -231,6 +243,9 @@ def replay(home, history, key, progress=None):
         with audit.open("rb") as f:
             from hashlib import file_digest
             report["decisions"] = file_digest(f, "sha256").hexdigest()
-        (tmp / "summary.local.json").write_bytes(encode(report))
+        raw = encode(report)
+        (tmp / "summary.local.json").write_bytes(raw)
+        if "_cells" in p:
+            (tmp / "summary.sha256").write_text(digest(raw), encoding="ascii")
         tmp.rename(result)
     return report
