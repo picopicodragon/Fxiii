@@ -198,5 +198,77 @@ class HistoryJobs(unittest.TestCase):
                 storage.download("dukascopy",item,waits.append)
 
 
+class PreparedHistory(unittest.TestCase):
+    def test_local_repair_no_synthetic_quotes_and_digest(self):
+        from fxiii.portfolio import prepared as p
+        from fxiii.portfolio.forecast import centered
+        from fxiii.portfolio.market import server_day, NOON
+        from fxiii.mt4_bars import utc_time
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root/"repair"
+            (folder/"reconstructed").mkdir(parents=True)
+            day = date(2012,1,3)
+            t = server_day(day)+NOON-60
+            a = np.zeros(4,dtype=[("t","i8"),("utc","i8"),("src","i8"),("n","i4"),
+                ("bad","i4"),("match","?"),("ambiguous","?"),("valid","?"),
+                ("price","f8",4),("bid","f8",4),("ask","f8",4)])
+            a["t"] = t+np.arange(4)*60
+            a["utc"] = [utc_time(int(v)) for v in a["t"]]
+            a["src"] = 201201030000+np.arange(4)
+            a["n"] = 1
+            a["valid"] = True
+            a["bid"] = a["price"] = 95
+            a["ask"] = 96
+            a["ask"][0] = 94
+            a["bad"][0] = 1
+            a["ambiguous"][2] = True
+            a["price"][3] = 98
+            path = folder/"reconstructed"/"USDJPY-201201.npz"
+            np.savez(path,M1=a,meta=json.dumps(dict(symbol="USDJPY",month="201201",execution=False)),
+                     from_ticks=np.array([False,True,False,False]),quotes_verified=a["valid"])
+            with closing(sqlite3.connect(folder/"repair.sqlite3")) as db,db:
+                db.execute("create table files(s,p,state)")
+                db.execute("insert into files values('USDJPY','201201','formed')")
+            info = p.build(root,"repair",None,day,True)
+            self.assertEqual((info["prices"],info["quotes"],info["restored"]),(2,1,1))
+            rows,coverage = p.selected(root,day,day,day)
+            session = next(p.sessions(root,rows,day,day))
+            self.assertEqual(session.training_prices,{"USDJPY":95})
+            self.assertIsNone(session.at("USDJPY",t))
+            self.assertEqual(session.at("USDJPY",t+60).ask,96)
+            self.assertIsNone(session.at("USDJPY",t+120))
+            self.assertIsNone(session.at("USDJPY",t+180))
+            self.assertIsNotNone(centered({},dict.fromkeys(p.ANCHORS,95)))
+            self.assertIsNone(centered({}))
+            path.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                next(p.sessions(root,rows,day,day))
+
+    def test_history_product_to_plan(self):
+        from fxiii.portfolio import prepared as p
+        from fxiii.portfolio.study import make_plan,verify
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root/"free-history"
+            data.mkdir()
+            (root/"policy.local.json").write_text(json.dumps(dict(annual_goal_percent=50,
+                monthly_service_jpy=0,monthly_limit_jpy=500)))
+            m = pd.DataFrame(dict(o=[1.],h=[1.],l=[1.],c=[1.],ask_o=[2.],ask_h=[2.],
+                             ask_l=[2.],ask_c=[2.],ticks=[1.],verified=[True],blocked=[False],
+                             conflict=[False],restored=[True]),index=[seconds(date(2012,1,3))])
+            path = data/"test.npz"
+            np.savez(path,meta=json.dumps(dict(symbol="EURUSD",feed="histdata",
+                     first="2012-01-03",execution=False)),**bars.frames(m))
+            key = "0"*20
+            job = dict(key=key,source="histdata",state="complete",products=[dict(file="test.npz",
+                       symbol="EURUSD",month="201201",sha256=storage.digest(path))])
+            (data/f"coverage-{key}.local.json").write_text(json.dumps(job))
+            info = p.build(root,None,key,date(2012,1,3),True)
+            plan = make_plan(root,root,date(2009,1,5),date(2012,1,3),date(2012,1,4),100000,2)
+            self.assertEqual(verify(root,plan)[1]["coverage"]["catalog"],info["key"])
+            self.assertEqual(verify(root,plan)[1]["sources"][0][0],"EURUSD")
+
+
 if __name__ == "__main__":
     unittest.main()

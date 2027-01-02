@@ -47,10 +47,11 @@ def next_day(day):
     return day + timedelta(days=3 if day.weekday() == 4 else 1)
 
 
-def centered(quotes):
-    if not all(s in quotes for s in ANCHORS):
+def centered(quotes, prices=None):
+    prices = prices or {}
+    if not all(s in quotes or s in prices for s in ANCHORS):
         return None
-    levels = {c: 0. if c == "JPY" else log(quotes[c + "JPY"].mid) * 10000
+    levels = {c: 0. if c == "JPY" else log(quotes[c + "JPY"].mid if c+"JPY" in quotes else prices[c+"JPY"]) * 10000
               for c in CURRENCIES}
     mean = fmean(levels.values())
     return {c: v - mean for c, v in levels.items()}
@@ -98,11 +99,11 @@ class Panel:
         self.blocks = deque(maxlen=MAX_BLOCKS)
         self.beta = ()
 
-    def update(self, day, quotes):
+    def update(self, day, quotes, prices=None):
         if day.weekday() >= 5 or self.last and day != next_day(self.last):
             raise ValueError("missing or repeated session")
         self.last = day
-        current = centered(quotes)
+        current = centered(quotes, prices)
         self.rows.append(current)
         # Labels are Monday to Monday. Missing endpoints void the entire block.
         if day.weekday() == 0:
