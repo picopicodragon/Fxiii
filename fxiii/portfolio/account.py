@@ -3,10 +3,10 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from math import floor
 
-from .decision import (ROLL_RESERVE_BP, SLIP_BP, DRAWDOWN, Intent, fill_terms,
+from .decision import (ROLL_RESERVE_BP, SLIP_BP, DAILY_LOSS, DRAWDOWN, Intent, fill_terms,
                        prepare, price, rate)
 from .market import NOON, FILL
-from .forecast import Quote
+from .forecast import LABEL, Quote
 from .rakuten import lots
 
 
@@ -174,7 +174,10 @@ class Book:
         p.carry += amount
         self.cash += amount
 
-    def step(self, session, forecast, quotes, swaps):
+    def step(self, session, forecast, quotes, swaps, *, views=None, fill_second=FILL,
+             reverse=False, fill_quotes=None, last_quotes=None):
+        if not FILL <= fill_second < 86400 or fill_second % 60:
+            raise ValueError("invalid response clock")
         day = session.day
         self.trailing = 0
         self.opening = self.equity
@@ -200,21 +203,14 @@ class Book:
             intent, audit = Intent("hold", "unpriced"), []
         else:
             intent, audit = prepare(self.arm, forecast, quotes, mark, self.peak,
-                                    self.opening, self.position, self.stress)
+                                    self.opening, self.position, self.stress, views=views, reverse=reverse)
         self.counts[intent.reason] += 1
-        self.guard(session, NOON, FILL)
+        self.guard(session, NOON, fill_second)
         result = "unchanged"
-        fills = session.snapshot(FILL)
-        t = session.zero + FILL
-        if intent.action == "enter":
-            terms, result = fill_terms(intent, fills, self.cash, self.peak, self.opening, self.stress)
-            if terms:
-                basis = terms["entry"] * terms["units"] * rate(intent.symbol, fills, -1)
-                self.position = Position(**terms, opened=t, basis=basis)
-                self.counts["opened"] += 1
-            else:
-                self.counts[result] += 1
-        elif intent.action == "exit" and self.position and not self.position.due:
+        fills = session.snapshot(fill_second) if fill_quotes is None else fill_quotes
+        t = session.zero + fill_second
+        reenter = False
+        if intent.action in ("exit","reverse") and self.position and not self.position.due:
             q = fills.get(self.position.symbol)
             if q is None:
                 self.flags["exit_delayed"] += 1
@@ -223,23 +219,41 @@ class Book:
             else:
                 self.close(session, t, q, intent.reason)
                 result = "conversion_gap" if self.pending_fx else "closed"
-        self.guard(session, FILL, 86400)
+                reenter = (intent.action=="reverse" and not self.pending_fx and not self.locked
+                           and self.equity>self.opening*(1-DAILY_LOSS))
+        elif intent.action=="reverse":
+            result = "interrupted"
+        if intent.action == "enter" or reenter:
+            terms, result = fill_terms(intent, fills, self.cash, self.peak, self.opening,
+                                       self.stress, days=1 if views is not None else LABEL)
+            if terms:
+                basis = terms["entry"] * terms["units"] * rate(intent.symbol, fills, -1)
+                self.position = Position(**terms, opened=t, basis=basis)
+                self.counts["opened"] += 1
+            else:
+                self.counts[result] += 1
+        self.guard(session, fill_second, 86400)
         if self.position and len(session.grid):
             self.rollover(day, swaps)
-        last = session.snapshot(int(session.grid[-1] - session.zero), close=True) if len(session.grid) else {}
+        last = last_quotes
+        if last is None:
+            last = session.snapshot(int(session.grid[-1] - session.zero), close=True) if len(session.grid) else {}
         if len(session.grid):
             self.settle(last, int(session.grid[-1]) + 60)
         terminal = self.mark(last)
         self.observe(terminal)
         self.curve.append(dict(day=day.isoformat(), equity=terminal))
         # Retain the opportunity even when a risk limit precludes a new position.
-        if not audit and self.arm in forecast.predictions:
+        if not audit and views is not None:
+            audit = [dict(symbol=s, expected_bp=v.expected_bp, reason=intent.reason)
+                     for s, v in views.items()]
+        elif not audit and self.arm in forecast.predictions:
             scores = forecast.predictions[self.arm]
             audit = [dict(symbol=s, expected_bp=scores[s[:3]] - scores[s[3:]], reason=intent.reason)
                      for s in forecast.sigma]
-        if intent.action == "enter" and result != "paper":
+        if intent.action in ("enter","reverse") and result != "paper":
             for row in audit:
-                if row["reason"] == "chosen":
+                if row["reason"] in ("chosen","reverse"):
                     row["reason"] = "unfilled_" + result
         return dict(arm=self.arm, stress=self.stress, intent=asdict(intent), result=result,
                     alternatives=audit, equity=terminal, flags=dict(self.flags))

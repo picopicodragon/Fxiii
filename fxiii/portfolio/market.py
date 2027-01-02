@@ -77,9 +77,10 @@ def aggregate(frame, month, expected):
     bid, ask = frame[1].to_numpy(), frame[2].to_numpy()
     if not ((bid > 0) & (bid <= ask) & np.isfinite(ask)).all() or (np.diff(t) <= 0).any():
         raise ValueError("crossed prices or repeated server time")
-    # Only the extremes on the liquidation side are needed for protective stops.
+    # Preserve the bid range and true tick count for optional H4 activity labels.
     return np.rec.fromarrays([t, bid[j], ask[j], bid[k], ask[k], np.minimum.reduceat(bid, j),
-                              np.maximum.reduceat(ask, j)], names="t,bo,ao,bc,ac,bl,ah")
+                              np.maximum.reduceat(ask, j), np.maximum.reduceat(bid, j),
+                              k-j+1], names="t,bo,ao,bc,ac,bl,ah,bh,ticks")
 
 
 def read_month(root, record):

@@ -181,6 +181,7 @@ class Smoke(unittest.TestCase):
             a = read_month(home, record)
             self.assertEqual(len(a), 1)
             self.assertEqual((a.bo[0], a.bc[0]), (150, 151))
+            self.assertEqual((a.bh[0], a.ticks[0]), (151, 2))
             db = sqlite3.connect(home / "history.sqlite3")
             try:
                 db.execute("CREATE TABLE archive(symbol,period,digest,n,kind,state)")
@@ -201,6 +202,15 @@ class Smoke(unittest.TestCase):
             self.assertEqual(len(report["coverage"]["missing_by_month"]["202403"]), 21)
             with self.assertRaises(FileExistsError):
                 replay(home, home, plan)
+            from fxiii.portfolio.virtual import experiment, presets
+            cfg = experiment(presets(), 1, ["delay"])
+            key2 = make_plan(home, home, date(2022, 1, 3), date(2024, 4, 8), DAY,
+                             100000, 7, swap, virtual_ai=cfg)
+            self.assertNotEqual(plan, key2)
+            self.assertEqual(verify(home, key2)[1]["virtual_ai"], cfg)
+            self.assertEqual(replay(home, home, key2)["virtual_ai"]["days"]["right_censored"], 1)
+            with self.assertRaises(FileExistsError):
+                replay(home, home, key2)
             (home / plan / "swaps.local.csv").write_bytes(b"")
             with self.assertRaises(ValueError):
                 verify(home, plan)
@@ -210,6 +220,171 @@ class Smoke(unittest.TestCase):
             blob.write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 read_month(home, record)
+
+
+class VirtualPortfolio(unittest.TestCase):
+    def test_strict_experiment_and_cli(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        import json
+        from fxiii.portfolio.__main__ import main
+        from fxiii.portfolio.virtual import experiment, presets, FACTORS
+        out = StringIO()
+        with redirect_stdout(out):
+            main(["virtual-template"])
+        self.assertEqual(json.loads(out.getvalue()), presets())
+        options = ["plan", "--warmup", "2020-01-01", "--start", "2022-01-03", "--last", "2022-03-01",
+                   "--capital-jpy", "100000", "--seed", "3"]
+        for extra in (["--virtual-ai", "presets"], ["--repeats", "1"], ["--ai-cost-jpy", "25"]):
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                main(options + extra)
+        cfg = experiment(presets(), 96, FACTORS)
+        self.assertEqual(experiment(**cfg), cfg)
+        for n in (None, False, 0, -1, 5.5, 4096):
+            with self.assertRaises(ValueError):
+                experiment(presets(), n)
+        p = presets()[0]
+        for delta in (dict(name="bad/name"), dict(delay_minutes=True), dict(focus=float("nan")),
+                      dict(false_alarm=-.1), dict(unknown=True), dict(day_share=1.01),
+                      dict(direction=1, large_hit=0), dict(reverse=1)):
+            with self.assertRaises(ValueError):
+                experiment([{**p, **delta}], 2)
+        for args in (([p, p], 1), ([p], 2, ["bad"]), ([p], 2, ["delay"]*2), ([p], 2, [], -1)):
+            with self.assertRaises(ValueError):
+                experiment(*args)
+
+    def test_truth_firewall_blind_missing_and_skill(self):
+        from collections import Counter
+        from fxiii.portfolio.virtual import Profile, presets, draws, signal, Outcome, conditional
+        from fxiii.portfolio.simulation import diagnostics, assess
+        p = Profile(**presets()[1])
+        up, down, missing = Outcome(120., 4., True), Outcome(-20., 4., False), Outcome(None, None, None)
+        for rate in (p.large_hit, p.ordinary, p.direction):
+            self.assertAlmostEqual(.25*conditional(rate, p.focus, True)+.75*conditional(rate, p.focus, False), rate)
+        c = Counter()
+        for trial in range(4000):
+            u = draws(9, trial, DAY, "USDJPY")
+            shared = draws(9, trial, DAY, "common")[0]
+            def predict(fact, mode="full"):
+                return signal(p, mode, 40., fact, u, shared)
+            blind = predict(up, "blind")
+            self.assertEqual(blind, predict(down, "blind"))
+            self.assertEqual(blind, predict(missing))
+            self.assertEqual(predict(up).confidence, predict(down).confidence)
+            self.assertFalse(predict(up, "without_transition").alarm)
+            self.assertFalse(predict(down, "without_veto").warning)
+            assess(c, predict(up), up, 40.)
+            assess(c, predict(down), down, 40.)
+        r = diagnostics(c)
+        for key, target in (("large_accuracy", .7), ("ordinary_accuracy", p.ordinary),
+                            ("transition_recall", .7), ("false_alarm", .1),
+                            ("loss_amount_avoided", .55), ("profit_amount_missed", .20)):
+            self.assertAlmostEqual(r[key], target, delta=.04)
+        self.assertGreater(r["high_accuracy"], r["all_accuracy"])
+        self.assertIsNone(diagnostics(Counter())["weighted_accuracy"])
+
+    def test_h4_current_prior_and_missing(self):
+        from fxiii.portfolio.virtual import Activity, bar
+        a = candles(DAY)
+        times = a.t-server_day(DAY)
+        jump = (times >= NOON) & (times < NOON + 14400)
+        tape = np.rec.fromarrays([a.t, a.bl, a.bo + np.where(jump, .05, .009), np.where(jump, 8, 2)],
+                                 names="t,bl,bh,ticks")
+        def label(t):
+            activity = Activity()
+            activity.history["USDJPY"].extend([(1., 480)]*30)
+            return activity.labels(Session(DAY, {"USDJPY": t}))["USDJPY"]
+        self.assertTrue(label(tape))
+        self.assertIsNone(label(tape[~jump]))
+        tape.ticks[jump] = 2
+        self.assertFalse(label(tape))
+        self.assertIsNone(bar(Session(DAY, {"USDJPY": a}), "USDJPY", NOON))
+
+    def test_delayed_fills_and_protected_reversal(self):
+        from fxiii.portfolio.virtual import View
+        clock = FILL+1800
+
+        def submit(b, d, tape, side):
+            today = Session(d, {"USDJPY": tape})
+            return b.step(today, forecast(d, 0.), today.snapshot(NOON-60, close=True), {},
+                          views={"USDJPY": View(side, .9, False, False, 30.*side, "")},
+                          reverse=True, fill_second=clock)
+
+        later = next_day(DAY)
+        for stopped in (False, True):
+            b = Book("virtual", 1, 2_000_000, 0)
+            self.assertEqual(submit(b, DAY, candles(DAY), 1)["result"], "paper")
+            self.assertEqual(b.position.opened, server_day(DAY)+clock)
+            tape = candles(later)
+            if stopped:
+                tape.bl[tape.t == server_day(later)+FILL+600] = 98.
+            result = submit(b, later, tape, -1)
+            self.assertEqual(result["intent"]["action"], "reverse")
+            self.assertEqual(len(b.trades), 1)
+            if stopped:
+                self.assertEqual(b.trades[0]["reason"], "stop")
+                self.assertEqual(result["result"], "interrupted")
+                self.assertIsNone(b.position)
+            else:
+                self.assertEqual(b.position.side, -1)
+                self.assertEqual(b.trades[0]["closed"], b.position.opened)
+        tape = candles(DAY)
+        b = Book("virtual", 1, 2_000_000, 0)
+        self.assertEqual(submit(b, DAY, tape[tape.t != server_day(DAY)+clock], 1)["result"], "missing_fill")
+        self.assertIsNone(b.position)
+
+    def test_integrated_replay_matches_controls_and_repeat_prefix(self):
+        from unittest.mock import patch
+        from fxiii.portfolio.virtual import experiment, presets, FACTORS
+        from fxiii.portfolio import ARMS
+        from fxiii.portfolio.forecast import Quote
+        from fxiii.portfolio.virtual import outcomes
+        settings = dict(monthly_service_jpy=100, monthly_limit_jpy=500, annual_goal_percent=50)
+        days = [DAY]
+        for _ in range(4):
+            days.append(next_day(days[-1]))
+        plan = dict(policy=settings, coverage={"missing_by_month": {}}, seed=27, start=DAY.isoformat(),
+                    capital=3_000_000, last=days[-1].isoformat())
+        profile = dict(presets()[1], direction=1., large_hit=1., winner_veto=0., loss_recall=0.)
+        sessions = [Session(d, {"USDJPY": candles(d, 100.+i)}) for i, d in enumerate(days)]
+        self.assertIsNone(outcomes({"USDJPY": Quote(99., 100.)}, Session(days[1], {}), {})["USDJPY"].move_bp)
+
+        def update(panel, day, quotes, prices):
+            panel.last = day
+            return forecast(day, 25.)
+
+        def once(cfg=None):
+            records = []
+            p = plan if cfg is None else dict(plan, virtual_ai=cfg)
+            with patch.object(Panel, "update", update):
+                report, ledger = run(iter(sessions), p, {}, records.append)
+            encode([records, report, ledger])
+            return report, ledger, records
+        baseline, books, _ = once()
+        cfg = experiment([profile], 2, FACTORS, 100)
+        report, ledger, records = once(cfg)
+        self.assertEqual(baseline["results"], report["results"])
+        self.assertTrue(all(ledger[key] == value for key, value in books.items()))
+        self.assertEqual((report, ledger, records), once(cfg))
+        stats = report["virtual_ai"]
+        self.assertFalse(stats["execution"] or stats["dispatch"] or stats["independent"])
+        self.assertEqual(stats["days"], {"ready": 4, "right_censored": 1})
+        self.assertEqual(stats["system_cost_jpy_month"], 200)
+        self.assertEqual(stats["diagnostics"]["B/full"]["all_accuracy"], 1.)
+        self.assertEqual(len(stats["results"]), (2+len(FACTORS))*3)
+        self.assertEqual(set(stats["full_minus_control"]["B/full/1"]),
+                         set(ARMS) | {"B/blind"} | {"B/without_"+x for x in FACTORS})
+        self.assertEqual(stats["results"]["B/full/1"]["net_jpy"]["n"], 2)
+        trace = [r for r in records if r.get("virtual") == "B/full" and r["trial"] == 0]
+        self.assertEqual(trace[0]["fill_second"], FILL+1800)
+        self.assertEqual(trace[0]["books"][0]["result"], "paper")
+        self.assertEqual(trace[-1]["signals"], {})
+        self.assertIsNotNone(ledger["virtual/B/full/1"]["trials"][0]["summary"]["open_position"])
+        fewer, first, _ = once(experiment([profile], 1, [], 100))
+        self.assertEqual(first["virtual/B/blind/1"]["trials"][0], ledger["virtual/B/blind/1"]["trials"][0])
+        self.assertEqual(fewer["virtual_ai"]["results"]["B/full/1"]["net_jpy"]["n"], 1)
+        with self.assertRaises(ValueError):
+            once(experiment([profile], 1, [], 401))
 
 
 if __name__ == "__main__":

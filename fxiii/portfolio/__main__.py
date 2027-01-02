@@ -1,5 +1,6 @@
 """Local-only portfolio research. Records have no route to an execution service."""
 import argparse
+import json
 from datetime import date
 from pathlib import Path
 import time
@@ -17,6 +18,12 @@ def main(argv=None):
     setup.add_argument("--capital-jpy", type=int, required=True, help="hypothetical trading capital")
     setup.add_argument("--seed", type=int, required=True)
     setup.add_argument("--swaps", type=Path, help="realized Rakuten daily swap ledger")
+    from .virtual import FACTORS, experiment, presets
+    modes.add_parser("virtual-template", help="print editable simulation profiles, no replay")
+    setup.add_argument("--virtual-ai", help="presets or a local JSON profile array")
+    setup.add_argument("--repeats", type=int, help="required for virtual AI, paired draws per profile")
+    setup.add_argument("--ai-cost-jpy", type=int, help="simulated additional monthly fee, default 0")
+    setup.add_argument("--ablate", nargs="+", choices=FACTORS, help="one additional contrast per factor")
     simulate = modes.add_parser("replay", help="execute one locked research plan")
     simulate.add_argument("key")
     capture = modes.add_parser("observe", help="extract two existing read-only demo snapshots")
@@ -30,6 +37,9 @@ def main(argv=None):
     from .history import configure
     configure(modes.add_parser("history", help="prepare free, isolated historical data"))
     args = cli.parse_args(argv)
+    if args.mode == "virtual-template":
+        print(json.dumps(presets(), indent=2))
+        return
     if args.mode == "prepare":
         from .prepared import build
         print(build(HISTORY,args.archive,args.job,args.start,args.activate))
@@ -37,8 +47,17 @@ def main(argv=None):
     if args.mode == "history":
         return args.action(args)
     if args.mode == "plan":
+        config = None
+        if args.virtual_ai is not None:
+            if args.repeats is None:
+                cli.error("--virtual-ai requires --repeats")
+            profiles = (presets() if args.virtual_ai == "presets" else
+                        json.loads(Path(args.virtual_ai).read_text(encoding="utf-8-sig")))
+            config = experiment(profiles, args.repeats, args.ablate or (), args.ai_cost_jpy or 0)
+        elif args.repeats is not None or args.ablate or args.ai_cost_jpy is not None:
+            cli.error("virtual experiment options require --virtual-ai")
         print(make_plan(HOME, HISTORY, args.warmup, args.start, args.last,
-                        args.capital_jpy, args.seed, args.swaps))
+                        args.capital_jpy, args.seed, args.swaps, virtual_ai=config))
     elif args.mode == "replay":
         replay(HOME, HISTORY, args.key, lambda m: print("month", m, flush=True))
         print("research only, result sealed")
