@@ -30,6 +30,7 @@ class Profile:
     delay_minutes: int
     winner_veto: float = .20
     focus: float = .50
+    recognition: float = 1.
     threshold: float = .50
     day_share: float = .25
     unavailable: float = 0.
@@ -205,7 +206,11 @@ def signal(profile, mode, sigma, truth, u, shared):
     if u[0] < profile.unavailable:
         return None
     high = u[1] < .25
-    confidence = conditional(profile.direction, profile.focus, high)
+    # The underlying skill group never changes with recognition. Only its report
+    # can be confused. A blind guess has the same one-quarter high prior.
+    bits = int(u[7] * 2**32)
+    reported = high if (bits >> 2) < profile.recognition * 2**30 else (bits & 3) == 0
+    confidence = conditional(profile.direction, profile.focus, reported)
     coin = shared if u[2] < profile.day_share else u[3]
     blind = mode == "blind"
     move = truth.move_bp
@@ -228,9 +233,13 @@ def signal(profile, mode, sigma, truth, u, shared):
     return View(side, confidence, alarm, warning, side*edge, abstain)
 
 
-def integrate(views, symbols, forecast, weight, mode):
+def integrate(views, symbols, forecast, weight, mode, fusion="blend"):
     """Use only known panel predictions. Preserve vetoes even under disagreement."""
-    if not weight or mode == "ai_only" or not symbols:
+    if not symbols or mode == "ai_only" or (mode != "daily_ridge" and not weight):
+        return views
+    if fusion not in ("blend", "confirm", "attenuate"):
+        raise ValueError("unknown integration method")
+    if not views and mode != "daily_ridge":
         return views
     ridge = forecast.predictions["ridge"]
     technical = {s: (ridge[s[:3]]-ridge[s[3:]])/LABEL for s in symbols}
@@ -242,6 +251,11 @@ def integrate(views, symbols, forecast, weight, mode):
         edge = (1-weight)*v.expected_bp + weight*technical[s]
         if v.abstain:
             result[s] = v
+        elif fusion == "confirm":
+            result[s] = v if v.side*technical[s] > 0 else replace(v, abstain="technical_conflict")
+        elif fusion == "attenuate":
+            scale = 1. if v.side*technical[s] > 0 else 1.-weight
+            result[s] = replace(v, expected_bp=v.expected_bp*scale)
         elif v.side*edge <= 0:
             result[s] = replace(v, abstain="technical_conflict")
         else:

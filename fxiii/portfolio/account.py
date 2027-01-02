@@ -66,7 +66,8 @@ def first_event(session, p, begin, end, trailing=0):
 
 
 class Book:
-    def __init__(self, arm, stress, capital, service):
+    def __init__(self, arm, stress, capital, service, *, gap_stop=False):
+        self.gap_stop = gap_stop
         self.arm, self.stress = arm, stress
         self.capital = self.cash = self.peak = self.opening = self.equity = capital
         self.service, self.month = service, None
@@ -108,7 +109,7 @@ class Book:
         p = self.position
         ref = p.symbol[3:] + "JPY"
         value = price(q, -p.side, self.stress)
-        if reason == "stop":
+        if reason == "stop" or (self.gap_stop and reason == "gap"):
             # A gap uses the worse executable open, not the stop threshold.
             extra = (self.stress - 1) * q.width / 2 + self.stress * SLIP_BP
             at_stop = p.stop * (1 - p.side * extra / 10000)
@@ -265,6 +266,9 @@ class Book:
         settled, self.trades = self.trades, []
         for trade in settled:
             net = trade["net_jpy"]
+            if trade["reason"] == "gap":
+                self.streamed["gap_closed"] += 1
+                self.streamed["gap_net"] += net
             self.streamed["closed"] += 1
             self.streamed["wins"] += int(net > 0)
             self.streamed["gain"] += max(net, 0.)

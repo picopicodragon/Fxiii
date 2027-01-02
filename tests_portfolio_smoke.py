@@ -426,5 +426,176 @@ class VirtualPortfolio(unittest.TestCase):
         self.assertEqual(integrate(views, views.keys(), forecast(DAY, -120.), .5, "ai_only"), views)
 
 
+class CapacityStudy(unittest.TestCase):
+    def test_levels_pairs_and_size_preview(self):
+        import json
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from fxiii.portfolio.__main__ import main
+        from fxiii.portfolio.sensitivity import template, expand, configuration
+        design = template()
+        cfg = configuration(design, 96)
+        self.assertGreater(cfg["batches"], 1)
+        self.assertLessEqual(cfg["batch_size"]*96*4, 4096)
+        with TemporaryDirectory() as name:
+            f = Path(name)/"design.json"
+            f.write_bytes(encode(design))
+            out = StringIO()
+            with redirect_stdout(out):
+                main(["sensitivity-size", str(f), "--repeats", "96"])
+            self.assertEqual(json.loads(out.getvalue())["virtual_accounts"], cfg["cells"]*96*12)
+        design.update(levels={"direction": [.5, .55], "recognition": [0., 1.]},
+                      crosses=[["recognition", "direction"]])
+        cells = expand(design)
+        self.assertEqual(len(cells), 6)
+        self.assertEqual(cells, expand(json.loads(encode(design))))
+        for changes in (dict(levels={"leak":[True]}, crosses=[]),
+                        dict(levels={"direction":[.7,.7]}, crosses=[]),
+                        dict(levels={"delay_minutes":[5.5]}, crosses=[]),
+                        dict(levels={"fusion":["unknown"]}, crosses=[]),
+                        dict(min_priced=0), dict(crosses=[["direction","bad"]]),
+                        dict(crosses=[["direction","recognition"],["recognition","direction"]])):
+            with self.assertRaises(ValueError):
+                configuration({**design, **changes}, 96)
+        with self.assertRaises(ValueError):
+            configuration(design, None)
+
+    def test_recognition_changes_reporting_only_and_alternative_fusion(self):
+        from dataclasses import replace
+        from fxiii.portfolio.virtual import Profile, presets, Outcome, signal, draws, View, integrate
+        p = Profile(**presets()[1])
+        blind = replace(p, recognition=0.)
+        diff = 0
+        for i in range(500):
+            u = draws(100, i, DAY, "USDJPY")
+            args = ("full", 40., Outcome(-30., 2., True), u, .41)
+            a, b = signal(p, *args), signal(blind, *args)
+            self.assertEqual((a.side, a.warning, a.alarm), (b.side, b.warning, b.alarm))
+            diff += a.confidence != b.confidence
+        self.assertGreater(diff, 100)
+        v = {"USDJPY":View(1, .8, True, False, 10., "")}
+        fc = forecast(DAY, -20.)
+        def revised(method):
+            return integrate(v, v.keys(), fc, .5, "full", method)["USDJPY"]
+        self.assertEqual(revised("blend").expected_bp, 3.)
+        self.assertEqual(revised("confirm").abstain, "technical_conflict")
+        self.assertEqual(revised("attenuate").expected_bp, 5.)
+        self.assertEqual(integrate(v,v.keys(),fc,0., "full","confirm"),v)
+        self.assertLess(integrate({},v.keys(),fc,0., "daily_ridge")["USDJPY"].expected_bp, 0.)
+        self.assertEqual(integrate({}, {}, forecast(DAY, 0.), .5, "full"), {})
+
+    def test_confidence_interaction_missing_and_frontier(self):
+        from fxiii.portfolio.sensitivity import expand, effects, template, frontier, analyze
+        design = template()
+        design.update(levels={"direction":[.5], "recognition":[0.]},
+                      crosses=[["direction", "recognition"]])
+        cells = expand(design)
+        ref, a, b, both = cells
+        numbers = {ref:[1.,1.], a:[2.,2.], b:[3.,None], both:[9.,9.]}
+        changes = effects(cells, numbers)
+        self.assertEqual(changes[both]["delta_jpy"]["median"], 5.)
+        self.assertEqual(changes[both]["delta_jpy"]["missing"], 1)
+        self.assertEqual(frontier(cells, list(cells)), [both])
+        self.assertEqual(frontier(cells, [ref,a,b]), [a,b])
+        for n,c in cells.items():
+            c["costs"] = {"1":{"vectors":{k:numbers[n] for k in ("full","gap_stop","closed_ex_gap")},
+                               "full":{"net_jpy":{"n":2,"missing":0,"median":1.}},
+                               "reasons":[] if n == a else ["counterexample"]}}
+        report = analyze(cells, (1,), design)
+        self.assertEqual(report["screened_frontier"], [a])
+        self.assertTrue(report["single_axis_limits"]["direction"]["nonmonotone"])
+
+    def test_gap_stop_both_directions_respects_worse_reopening(self):
+        for side in (1,-1):
+            def settle(charged, n, mid):
+                b = Book("virtual", 1, 1_000_000, 0, gap_stop=charged)
+                b.position = Position("USDJPY", side, 1000, 100., 100.-side, server_day(DAY), 100000.)
+                b.guard(Session(DAY, {"USDJPY":candles(DAY,mid)[n:]}), 0, NOON)
+                return b.drain_settlements()
+            self.assertFalse(settle(True, 5, 100.))
+            normal, = settle(False, 6, 100.)
+            stressed, = settle(True, 6, 100.)
+            self.assertEqual(normal["reason"], "gap")
+            self.assertEqual(stressed["closed"], normal["closed"])
+            self.assertLess(stressed["net_jpy"], normal["net_jpy"])
+            self.assertLess(stressed["net_jpy"], -1000)
+            self.assertEqual(settle(False, 6, 100.-side*2), settle(True, 6, 100.-side*2))
+
+    def test_sensitivity_plan_replay_resume_and_sealing(self):
+        import json
+        from unittest.mock import patch
+        from fxiii.portfolio.sensitivity import template, configuration
+        settings = dict(monthly_service_jpy=10, monthly_limit_jpy=100, annual_goal_percent=50)
+        design = template()
+        design.update(levels={"direction":[.5,.55], "delay_minutes":[0,5,10,20,30,40]},
+                      crosses=[["direction","delay_minutes"]])
+        cfg = configuration(design, 2, 30)
+        self.assertEqual(cfg["batches"], 2)
+        dates = [DAY]
+        for _ in range(3):
+            dates.append(next_day(dates[-1]))
+        def update(panel, day, quotes, prices):
+            panel.last = day
+            return forecast(day, 25.)
+        def market(*args):
+            for i,d in enumerate(dates):
+                tape = candles(d,100.+i)
+                yield Session(d, {"USDJPY":tape[6:] if i==1 else tape})
+        def interrupt(text):
+            if text.startswith("batch 2/"):
+                raise InterruptedError()
+        with TemporaryDirectory() as name, patch.object(Panel, "update", update), \
+                patch("fxiii.portfolio.study.sessions", side_effect=market) as replayed, \
+                patch("fxiii.portfolio.study.sources",return_value=[]), \
+                patch("fxiii.portfolio.study.coverage",return_value={"missing_by_month":{}}):
+            home = Path(name)
+            (home/"policy.local.json").write_bytes(encode(settings))
+            args = home, home, date(2022,1,3), DAY, dates[-1], 1000000, 29
+            with self.assertRaises(ValueError):
+                make_plan(*args,virtual_ai=configuration(design, 2, 91))
+            key = make_plan(*args, virtual_ai=cfg)
+            with self.assertRaises(InterruptedError):
+                replay(home,home,key,interrupt)
+            self.assertEqual(replayed.call_count,1)
+            folder, = (home/key/"parts").iterdir()
+            archive = folder/"result"/"decisions.local.jsonl.gz"
+            original = archive.read_bytes()
+            archive.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "damaged batch"):
+                replay(home,home,key)
+            archive.write_bytes(original)
+            report = replay(home,home,key)
+            self.assertEqual(replayed.call_count,2)
+            self.assertEqual(report,json.loads((home/key/"result"/"summary.local.json").read_bytes()))
+            self.assertEqual(len(report["cells"]),18)
+            self.assertEqual(report["last_common_day"],dates[-1].isoformat())
+            self.assertEqual(report["effects"]["1"]["full"]["S0017"]["order"],2)
+            self.assertFalse(report["execution"] or report["dispatch"] or report["independent"])
+            self.assertFalse(report["network_calls"])
+            self.assertEqual(len(report["parts"]),2)
+            for cell in report["cells"].values():
+                self.assertEqual(set(cell["costs"]),{"1","2","3"})
+                self.assertEqual(cell["costs"]["1"]["full"]["net_jpy"]["n"],2)
+            with self.assertRaises(FileExistsError):
+                replay(home,home,key)
+
+    def test_screen_is_not_just_positive_terminal_profit(self):
+        from fxiii.portfolio.sensitivity import assess_cell, template
+        def sample(pnl):
+            return dict(scenario_net_jpy=pnl, unpriced_days=0, limitations={}, open_position=None,
+                        gap_closed=1, gap_net_jpy=30, closed_ex_gap_jpy=1., closed=2,
+                        locked=False, awaiting_conversion=False)
+        rows = {m:[sample(x),sample(x)] for m,x in (
+            ("full",10),("gap_stop",5),("blind",-1),("daily_ridge",1))}
+        self.assertEqual(assess_cell(rows, template())["reasons"],[])
+        rows["gap_stop"][0]["scenario_net_jpy"] = -100
+        rows["daily_ridge"][1]["scenario_net_jpy"] = None
+        rows["full"][1]["closed_ex_gap_jpy"] = -1.
+        r = assess_cell(rows, template())
+        self.assertIn("gap_stop_profit",r["reasons"])
+        self.assertIn("daily_ridge_control",r["reasons"])
+        self.assertIn("closed_ex_gap_nonpositive",r["reasons"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -91,6 +91,7 @@ class Suite:
         if self.monthly > plan["policy"]["monthly_limit_jpy"] or self.monthly >= plan["capital"]:
             raise ValueError("virtual AI budget or capital exceeded")
         self.weight = self.config["ridge_weight"]
+        self.cells = plan.get("_cells", {})
         self.stresses = stresses
         self.repeats = self.config["repeats"]
         self.activity = Activity()
@@ -102,13 +103,17 @@ class Suite:
         self.opportunities = defaultdict(lambda: defaultdict(Counter))
         self.days = Counter()
         for row in self.config["profiles"]:
-            for mode, p in variants(Profile(**row), self.config["ablate"], self.weight):
+            profile = Profile(**row)
+            modes = variants(profile, self.config["ablate"], self.weight)
+            if self.cells:
+                modes = [(m, profile) for m in ("full", "blind", "daily_ridge", "gap_stop")]
+            for mode, p in modes:
                 name = p.name + "/" + mode
                 self.arms[name] = mode, p
                 monthly = plan["policy"]["monthly_service_jpy"] if mode == "daily_ridge" else self.monthly
                 for k in stresses:
                     self.books[name, k] = [
-                        Book("virtual/"+name, k, plan["capital"], monthly)
+                        Book("virtual/"+name, k, plan["capital"], monthly, gap_stop=(mode=="gap_stop"))
                         for _ in range(self.repeats)]
 
     def step(self, today, following, forecast, quotes, swaps, write):
@@ -139,7 +144,9 @@ class Suite:
                     s: signal(profile, mode, forecast.sigma[s], fact, noise[s], shared)
                     for s, fact in facts.items()}
                 views = combine({s: v for s, v in raw.items() if v}, profile.network)
-                views = integrate(views, facts.keys(), forecast, self.weight, mode)
+                cell = self.cells.get(profile.name, {})
+                views = integrate(views, facts.keys(), forecast, cell.get("ridge_weight", self.weight),
+                                  mode, cell.get("fusion", "blend"))
                 if mode != "daily_ridge":
                     for s, fact in facts.items():
                         assess(self.skills[name], views.get(s), fact, forecast.sigma[s])
@@ -161,6 +168,8 @@ class Suite:
             decision = book.step(today, forecast, quotes, swaps, views=views, fill_second=clock,
                                  reverse=reverse, fill_quotes=fills, last_quotes=closes)
             short_curve(book)
+            if self.cells and decision["equity"] is None:
+                book.counts["unpriced_days"] += 1
             if book.trades:
                 settlements[str(k)] = book.drain_settlements()
             self.actions[key][decision["intent"]["action"]+"/"+decision["result"]] += 1
@@ -192,6 +201,13 @@ class Suite:
             name, k = key
             tag = name + "/" + str(k)
             scores = [score(b, goal) for b in books]
+            if self.cells:
+                for b, row in zip(books, scores):
+                    gap = b.streamed["gap_net"]
+                    service = b.costs["service_jpy"]
+                    row.update(unpriced_days=b.counts["unpriced_days"],
+                               gap_closed=b.streamed["gap_closed"], gap_net_jpy=gap,
+                               closed_ex_gap_jpy=row["winning_jpy"]+row["losing_jpy"]-gap-service)
             ledger["virtual/"+tag] = dict(mean_curve=self.curves[key],
                                           settlements="decisions.local.jsonl.gz",
                                           trials=[dict(trial=i, summary=r) for i, r in enumerate(scores)])
