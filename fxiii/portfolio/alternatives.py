@@ -41,7 +41,7 @@ def probe(row, resources, session, tomorrow, fills, second, stress, swaps, rules
         result["status"] = "unpriced"
     result["reserve"] = bool(b.flags["missing_swap"])
     result["uncertain"] = bool(b.flags["unobserved_position"] or b.flags["uncertain_stop_windows"]
-                               or b.flags["unresolved_hold"])
+                               or b.flags["unresolved_hold"] or b.flags["indirect_support"])
     return result
 
 

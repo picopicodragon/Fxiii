@@ -154,6 +154,8 @@ class Book:
                 policy = "liquidate" if self.gap_stop else self.rules["gap_policy"]
                 event, obs = protective_event(session, p, begin, end, policy)
                 self.counts.update(obs)
+                if obs.get("cross_held_minutes"):
+                    self.flags["indirect_support"] += 1
                 if obs.get("unresolved_held_minutes"):
                     self.flags["unresolved_hold"] += 1
                 if obs.get("short_gap_minutes"):

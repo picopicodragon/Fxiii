@@ -86,14 +86,17 @@ def study_results(books, scores, learners, samples, missed, comparisons):
         counts.update(model.totals())
         risk.update(book.risk.stats)
         gaps.update({k:v for k,v in book.counts.items() if k.startswith(
-            ("missing_", "gap_trigger_", "bid_stop_", "short_gap_", "unresolved_"))})
+            ("missing_", "gap_trigger_", "bid_stop_", "short_gap_", "unresolved_", "cross_held_"))})
     risk.pop("max_loss_streak", None)
     def metric(key):
         return distribution([s["risk"][key] for s in scores])
     unresolved = sum(bool(b.flags or b.pending_fx or b.position and b.position.due)
                      for b in books)
     marks = [r["auxiliary_mark"] for r in scores if r["auxiliary_mark"]]
+    bounded = [r["scenario_net_jpy"] if r["scenario_net_jpy"] is not None else
+               r["auxiliary_mark"]["net_jpy"] if r["auxiliary_mark"] else None for r in scores]
     return dict(uncertain_quotes=dict(gaps), unresolved=unresolved,
+                with_auxiliary_jpy=distribution(bounded),
                 auxiliary_only_jpy=distribution([x["net_jpy"] for x in marks]),
                 auxiliary_age_minutes=distribution([x["age_minutes"] for x in marks]),
                 skill=measures(counts), direct=dict(samples), by_reason=dict(missed),

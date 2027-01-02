@@ -12,6 +12,9 @@ from .study import HISTORY, HOME, ROOT, make_plan, replay
 def main(argv=None):
     cli = argparse.ArgumentParser(description="Offline currency portfolio research")
     modes = cli.add_subparsers(dest="mode", required=True)
+    audit = modes.add_parser("quality", help="audit prepared quotes without running a simulation")
+    for flag in ("start", "last"):
+        audit.add_argument("--"+flag, required=True, type=date.fromisoformat)
     setup = modes.add_parser("plan", help="pin sources, code, policies and time boundaries")
     for flag in ("warmup", "start", "last"):
         setup.add_argument("--" + flag, required=True, type=date.fromisoformat)
@@ -57,6 +60,10 @@ def main(argv=None):
         return
     if args.mode == "virtual-template":
         print(json.dumps(presets(), indent=2))
+        return
+    if args.mode == "quality":
+        from .quality import inventory
+        print(inventory(HOME, HISTORY, args.start, args.last))
         return
     if args.mode == "prepare":
         from .prepared import build

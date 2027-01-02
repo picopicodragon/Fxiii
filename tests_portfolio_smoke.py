@@ -734,6 +734,96 @@ class DecisionReplay(unittest.TestCase):
         self.assertNotIn("net_jpy",pair["alternative"])
         self.assertEqual(tracker.report()["entry/alternative"]["not_comparable"],1)
 
+    @staticmethod
+    def cross_day(length=6, tail=100.):
+        # Two independent intermediate currencies with one inverse leg.
+        times = trading_minutes(DAY)
+        grid = times[10:10+length]
+        tables = {s:candles(DAY,100.) for s in ANCHORS}
+        for s,mid in (("USDCHF",1.),("EURUSD",1.)):
+            a = candles(DAY,mid)
+            for field in ("bo","bc","bl"):
+                a[field] = mid-.00005
+            for field in ("ao","ac","ah"):
+                a[field] = mid+.00005
+            tables[s] = a
+        for s in ("EURAUD","AUDCHF","GBPCHF","EURGBP"):
+            tables[s] = candles(DAY,1.)
+        tables["USDJPY"] = tables["USDJPY"][~np.isin(times,grid)]
+        tables["EURJPY"].bl[times > grid[-1]] = tail
+        return Session(DAY,tables)
+
+    def test_indirect_evidence_is_bounded_and_never_fills(self):
+        from fxiii.portfolio.quality import Quality
+        from fxiii.portfolio.triangles import bounds
+        s = self.cross_day()
+        bounds_low, bounds_high = bounds(s,"USDJPY",int(s.grid[10]))
+        self.assertLess(bounds_low,100.)
+        self.assertGreater(bounds_high,100.)
+        self.assertIsNone(s.at("USDJPY",s.grid[10]))
+        q = Quality()
+        q.observe(s)
+        self.assertEqual(q.report()["by_symbol"]["USDJPY"]["cross_supported_windows"],1)
+        for side in (1,-1):
+            for policy,held in (("evidence",False),("corroborated",True)):
+                b = self.book(side,gap_policy=policy)
+                b.guard(s,0,NOON)
+                self.assertEqual(b.position is not None,held)
+                self.assertEqual(bool(b.flags["indirect_support"]),held)
+            b = self.book(side,gap_policy="corroborated")
+            b.position.stop = 100.-side*.015
+            b.guard(s,0,NOON)
+            self.assertEqual(b.trades[0]["reason"],"gap")
+        for length in (15,16):
+            b = self.book(gap_policy="corroborated")
+            b.guard(self.cross_day(length),0,NOON)
+            self.assertEqual(b.position is not None, length == 15)
+
+    def test_missing_leg_divergence_and_future_data(self):
+        for case in ("missing","disagreement","later"):
+            s = self.cross_day(tail=75.)
+            if case == "missing":
+                del s.tables["USDCHF"]
+                s.tables["AUDNZD"] = candles(DAY,1.)
+            if case == "disagreement":
+                s.tables["EURJPY"] = candles(DAY,110.)
+            b = self.book(gap_policy="corroborated")
+            b.guard(s,0,int(s.grid[16]-s.zero))
+            self.assertFalse(b.trades)
+            self.assertEqual(bool(b.position.due),case != "later")
+
+    def test_quality_inventory_is_not_a_replay(self):
+        import json
+        from unittest.mock import patch
+        from fxiii.portfolio.quality import inventory
+        with TemporaryDirectory() as folder, \
+                patch("fxiii.portfolio.prepared.selected",return_value=([],{"catalog":"example"})), \
+                patch("fxiii.portfolio.prepared.sessions",return_value=[self.missing()]), \
+                patch("fxiii.portfolio.study.run",side_effect=AssertionError("unexpected replay")):
+            root = Path(folder)
+            key = inventory(root,root,DAY,DAY)
+            report = json.loads((root/"quality"/(key+".local.json")).read_bytes())
+            self.assertFalse(report["simulation"] or report["execution"] or report["network_calls"])
+            q = report["quality"]
+            self.assertEqual(q["last_synchronous_age_minutes"]["USDJPY"],0)
+            self.assertIsNone(q["last_synchronous_age_minutes"]["NZDUSD"])
+            self.assertEqual(q["by_symbol"]["USDJPY"]["extended_bid_complete"],1)
+            self.assertEqual(q["by_symbol"]["USDJPY"]["extended_minutes"],6)
+            self.assertEqual(q["by_server_hour"]["USDJPY/00"]["extended_starts"],1)
+            with self.assertRaises(ValueError):
+                inventory(root,root,next_day(DAY),DAY)
+
+    def test_open_day_without_quotes_is_not_misreported_as_closed(self):
+        from fxiii.portfolio.quality import Quality
+        q = Quality()
+        q.observe(Session(DAY,{}))
+        q.observe(Session(date(2027,1,1),{}))
+        report = q.report()
+        self.assertEqual(report["by_symbol"]["EURJPY"]["extended_market_silent"],1)
+        self.assertEqual(report["by_symbol"]["EURJPY"]["sessions"],1)
+        self.assertEqual(report["by_symbol"]["EURJPY"]["unpriced_end"],1)
+        self.assertEqual(report["scheduled_per_pair"],len(trading_minutes(DAY)))
+
     def test_joint_design_seals_market_groups_and_private_reports(self):
         from unittest.mock import patch
         from fxiii.portfolio.sensitivity import decision_template, configuration

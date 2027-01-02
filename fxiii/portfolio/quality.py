@@ -3,8 +3,9 @@ from collections import Counter, defaultdict
 
 from . import SYMBOLS
 from .forecast import Quote
+from .triangles import MAX_MINUTES, prefix, clears
 
-POLICIES = ("liquidate", "evidence", "hold")
+POLICIES = ("liquidate", "evidence", "corroborated", "hold")
 MAX_AGE = 5
 KINDS = ("quoted", "bid_only", "rejected", "isolated", "sparse", "market_silent")
 
@@ -57,6 +58,7 @@ class Quality:
         self.hours = defaultdict(Counter)
         self.months = defaultdict(Counter)
         self.scheduled = self.off_session = 0
+        self.last = {}
 
     def observe(self, session):
         import numpy as np
@@ -64,12 +66,44 @@ class Quality:
         self.scheduled += len(session.grid)
         self.off_session += 1440 - len(session.grid)
         hour = (session.grid-session.zero)//3600
+        self.last = {}
         for i, symbol in enumerate(SYMBOLS):
             totals = self.symbols[symbol]
             counts = np.bincount(state[i], minlength=len(KINDS))
             totals.update(dict(zip(KINDS, map(int, counts))))
             totals["extended_windows"] += int((runs[i] == 6).sum())
             totals["longest"] = max(totals["longest"], int(runs[i].max(initial=0)))
+            # Complete windows are only for audit. Never consult their final
+            # length, M1 completeness or later peer updates in protective_event.
+            ends = np.flatnonzero((runs[i] >= 6) & np.r_[runs[i,1:] <= 1, True]) if len(hour) else []
+            for end in ends:
+                start = end-int(runs[i,end])+1
+                part = state[i,start:end+1]
+                if (part == 1).all():
+                    label = "bid_complete"
+                elif (part == 1).any():
+                    label = "bid_partial"
+                elif (part == 2).any():
+                    label = "contains_rejections"
+                elif (part == 3).all():
+                    label = "isolated"
+                elif (part == 5).all():
+                    label = "market_silent"
+                else:
+                    label = "mixed_or_sparse"
+                totals["extended_"+label] += 1
+                if len(part) <= MAX_MINUTES and (part == 3).all():
+                    interval = prefix(session, symbol, int(session.grid[end]), len(part))
+                    if interval is not None:
+                        totals["cross_supported_windows"] += 1
+                        totals["cross_supported_minutes"] += len(part)
+                totals["extended_minutes"] += len(part)
+                self.hours[f"{symbol}/{hour[start]:02}"]["extended_starts"] += 1
+            self.last[symbol] = self.end_age(session, symbol)
+            if len(hour):
+                totals["sessions"] += 1
+                totals["unpriced_end"] += int(self.last[symbol] != 0)
+                totals["recent_only"] += int(self.last[symbol] not in (0,None))
             hourly = np.bincount(hour*len(KINDS)+state[i], minlength=24*len(KINDS))
             for j, row in enumerate(hourly.reshape(24, -1)):
                 self.hours[f"{symbol}/{j:02}"].update(dict(zip(KINDS, map(int, row))))
@@ -77,8 +111,21 @@ class Quality:
         self.months[month].update(dict(zip(KINDS, map(int, np.bincount(
             state.ravel(), minlength=len(KINDS))))))
 
+    @staticmethod
+    def end_age(session, symbol):
+        if len(session.grid):
+            end = int(session.grid[-1])
+            for age in range(MAX_AGE+1):
+                t = end-age*60
+                if t not in session.grid:
+                    break
+                if (session.at(symbol,t,close=True) is not None and
+                        (symbol.endswith("JPY") or session.at(symbol[3:]+"JPY",t,close=True) is not None)):
+                    return age
+        return None
+
     def report(self):
-        return dict(scheduled_per_pair=self.scheduled, closed_per_pair=self.off_session,
+        return dict(last_synchronous_age_minutes=self.last, scheduled_per_pair=self.scheduled, closed_per_pair=self.off_session,
                     by_symbol=dict(self.symbols), by_server_hour=dict(self.hours),
                     by_month=dict(self.months), categories=list(KINDS))
 
@@ -124,6 +171,10 @@ def protective_event(session, p, begin, end, policy):
                 continue
         if length <= 5:
             counts["short_gap_minutes"] += 1
+        elif (policy == "corroborated" and length <= MAX_MINUTES
+              and (state[i, j-length+1:j+1] == 3).all()
+              and clears(prefix(session, p.symbol, t, length), p)):
+            counts["cross_held_minutes"] += 1
         elif policy == "hold":
             counts["unresolved_held_minutes"] += 1
         else:
@@ -148,3 +199,29 @@ def stale_mark(book, session):
         if value is not None:
             return dict(age_minutes=age, at=t, net_jpy=value-book.capital)
     return None
+
+
+def inventory(home, history, first, last):
+    """Prepared input audit only. No forecasts, artificial signals, positions or outcomes."""
+    from . import prepared
+    from .study import digest, encode, fingerprint
+    if first > last or any(d.weekday() >= 5 for d in (first, last)):
+        raise ValueError("quality audit requires weekday bounds")
+    files, coverage = prepared.selected(history, first, last, first)
+    quality = Quality()
+    for session in prepared.sessions(history, files, first, last):
+        quality.observe(session)
+    raw = encode(dict(start=first.isoformat(), last=last.isoformat(), code=fingerprint(),
+                      coverage=coverage, inputs=digest(encode(files)), quality=quality.report(),
+                      simulation=False, execution=False, dispatch=False, network_calls=0))
+    key = digest(raw)
+    folder = home/"quality"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder/(key+".local.json")
+    if path.exists():
+        if path.read_bytes() != raw:
+            raise ValueError("damaged quality report")
+    else:
+        with path.open("xb") as f:
+            f.write(raw)
+    return key
