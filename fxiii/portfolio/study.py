@@ -70,14 +70,20 @@ def fingerprint():
                 files={p.name: digest(p.read_text(encoding="utf8").encode()) for p in paths})
 
 
-def make_plan(home, history, first, start, last, capital, seed, swap_file=None):
+def make_plan(home, history, first, start, last, capital, seed, swap_file=None, *, virtual_ai=None):
     if (not first < start < last or (start - first).days < 500
             or any(d.weekday() >= 5 for d in (first, start, last))):
         raise ValueError("weekday bounds with at least 500 calendar days of warmup required")
     if type(capital) is not int or not 0 < capital <= 10**12 or type(seed) is not int:
         raise ValueError("research capital or seed")
+    if virtual_ai is not None:
+        from .virtual import experiment
+        virtual_ai = experiment(**virtual_ai)
     settings = policy(json.loads((home / "policy.local.json").read_text(encoding="utf-8-sig")))
-    if settings["monthly_service_jpy"] >= capital:
+    monthly = settings["monthly_service_jpy"] + (virtual_ai["monthly_ai_jpy"] if virtual_ai else 0)
+    if monthly > settings["monthly_limit_jpy"]:
+        raise ValueError("virtual AI budget exceeded")
+    if monthly >= capital:
         raise ValueError("cost above starting balance")
     swaps = swap_file.read_bytes() if swap_file else None
     read_swaps(swaps)
@@ -97,6 +103,13 @@ def make_plan(home, history, first, start, last, capital, seed, swap_file=None):
                 independent=False, execution=False, dispatch=False,
                 sources=files, coverage=inventory, code=fingerprint(),
                 swaps=digest(swaps) if swaps is not None else None)
+    if virtual_ai is not None:
+        plan.update(virtual_ai=virtual_ai,
+                    claim="Controlled noisy signals can improve shared-account net JPY over blind and observed controls.",
+                    reason="Selective information about direction, activity or losses may pay for delay and crossing.",
+                    counterexample="Good hit rates can lose to missed winners, correlated errors and turnover.",
+                    reject="Missing quotes, unresolved costs, locks, nonpositive or unclear net and paired deltas.",
+                    metric="Paired net JPY, block intervals, drawdown, opportunity costs, achieved skill and ablations.")
     raw = encode(plan)
     key = digest(raw)
     folder = home / key
@@ -117,6 +130,10 @@ def verify(home, key):
     plan = json.loads(raw)
     if plan["code"] != fingerprint():
         raise ValueError("implementation or runtime changed")
+    if "virtual_ai" in plan:
+        from .virtual import experiment
+        if experiment(**plan["virtual_ai"]) != plan["virtual_ai"]:
+            raise ValueError("virtual experiment changed")
     settings = policy(json.loads((home / "policy.local.json").read_text(encoding="utf-8-sig")))
     if settings != plan["policy"]:
         raise ValueError("policy changed")
@@ -158,11 +175,16 @@ def run(days, plan, swaps, write):
                 for a in ARMS for k in STRESS}
     outcomes, states = Outcomes(), Counter()
     available = Counter()
-    for session in days:
+    from .simulation import Suite
+    from .virtual import windows
+    suite = Suite(plan, STRESS) if "virtual_ai" in plan else None
+    for session, following in windows(days, suite is not None):
         day = session.day.isoformat()
         quotes = session.snapshot(NOON - 60, close=True)
         prices = getattr(session,"training_prices",{}) if day < plan["start"] else {}
         fc = panel.update(session.day, quotes, prices)
+        if suite is not None:
+            suite.step(session, following, fc, quotes, swaps, write)
         if day < plan["start"]:
             continue
         states[fc.reason] += 1
@@ -185,6 +207,8 @@ def run(days, plan, swaps, write):
                   comparison=comparison(accounts, plan["seed"], plan["coverage"]["missing_by_month"]),
                   independent=False, execution=False, dispatch=False, network_calls=0)
     ledger = {f"{a}/{k}": dict(curve=b.curve, trades=b.trades) for (a, k), b in accounts.items()}
+    if suite is not None:
+        report["virtual_ai"] = suite.finish(accounts, goal, ledger)
     return report, ledger
 
 

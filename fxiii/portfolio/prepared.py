@@ -79,8 +79,10 @@ def load(root, item):
     dup = np.diff(t)==0
     safe &= ~(np.r_[dup,False] | np.r_[False,dup]) & np.isfinite(price) & (price>0)
     both &= safe & valid(bid) & valid(ask) & (bid<=ask).all(axis=1)
+    counts = a["ticks"] if meta.get("feed")=="histdata" else a["n"]
     table = np.rec.fromarrays([t[both],bid[both,0],ask[both,0],bid[both,3],
-                               ask[both,3],bid[both,2],ask[both,1]],names="t,bo,ao,bc,ac,bl,ah")
+                               ask[both,3],bid[both,2],ask[both,1],bid[both,1],
+                               counts[both].astype("int64")],names="t,bo,ao,bc,ac,bl,ah,bh,ticks")
     noon = safe & (t%86400 == NOON-60)
     marks = [(int(t[i]//86400),float((bid[i,3]+ask[i,3])/2 if both[i] else price[i]),
               bool(both[i])) for i in np.flatnonzero(noon)]
