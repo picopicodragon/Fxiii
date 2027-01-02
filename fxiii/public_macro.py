@@ -14,11 +14,14 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
 from .contracts import finite, require
+from . import central_bank
 from .derived.universe import CURRENCIES
 from .journal import canonical
 from .market_feed import expected_session, us_dst_bounds
 
 FEEDS = {
+    **central_bank.PAGES,
+    "ECB": ("EUR", "https://www.ecb.europa.eu/rss/press.html"),
     "Fed": ("USD", "https://www.federalreserve.gov/feeds/press_monetary.xml"),
     "BOJ": ("JPY", "https://www.boj.or.jp/en/rss/whatsnew.xml"),
     "RBA": ("AUD", "https://www.rba.gov.au/rss/rss-cb-media-releases.xml"),
@@ -209,7 +212,7 @@ class Archive:
             last,ok,errors = db.execute("SELECT at,success,errors FROM polls WHERE source=?",
                                         (source,)).fetchone() or (0,None,0)
             state = db.execute("SELECT state FROM health WHERE source=?", (source,)).fetchone()
-        seconds = 21600 if source=="calendar" else 300 if expected_session(now) in ("open","preopen") else 1800
+        seconds = 21600 if source in ("calendar", *central_bank.PAGES) else 300 if expected_session(now) in ("open","preopen") else 1800
         if state and state[0] in ("http_401","http_403","http_404","http_429"):
             seconds = 21600
         if now-last < min(21600,seconds*2**min(errors,4)):
@@ -234,7 +237,9 @@ class Archive:
             else:
                 text = download(source)
                 now = clock()
-                if source=="calendar":
+                if source in central_bank.PAGES:
+                    self.save("calendar",list(central_bank.events(source,text,now)),source,now)
+                elif source=="calendar":
                     self.save("calendar",list(calendar(text,now)),source,now)
                 else:
                     self.save("news",list(articles(source,text,now)),source,now)
@@ -254,11 +259,21 @@ class Archive:
                 "SELECT * FROM polls WHERE at<=?", (now,))}
             news = rows("news",now-72*3600,now)
             releases = rows("release",now-72*3600,now)[:8]
-            stamp_at = status.get("calendar",{}).get("success")
-            events = None if not stamp_at or now-stamp_at>86400 else [
-                json.loads(r[0]) for r in db.execute(
-                    "SELECT data FROM items WHERE kind='calendar' AND seen=? AND at>? AND at<=? ORDER BY at LIMIT 5",
-                    (stamp_at,now,now+86400))]
+            events = None
+            for source in ("calendar", *central_bank.PAGES):
+                seen = status.get(source,{}).get("success")
+                if seen is None or not 0 <= now-seen <= 86400:
+                    continue
+                if events is None:
+                    events = []
+                name = "BLS" if source=="calendar" else source
+                rows_at = db.execute(
+                    "SELECT data FROM items WHERE kind='calendar' AND seen=? AND at>? AND at<=? ORDER BY at",
+                    (seen,now,now+86400))
+                events.extend([v for v in map(lambda r: json.loads(r[0]),rows_at)
+                               if v["source"]==name][:5])
+            if events:
+                events.sort(key=lambda v:v["scheduled"])
         unique = {}
         for row in sorted(news, key=lambda x:not x["official"]):
             unique.setdefault(row["key"],row)

@@ -97,6 +97,10 @@ def vote(root, journal, name, model, layer, obs, message, labels, identities, pr
             provider TEXT, model TEXT, layer TEXT, observation TEXT, started REAL, input_hash TEXT,
             primary_vote TEXT, vote TEXT, status TEXT, elapsed REAL, tokens INTEGER,
             PRIMARY KEY(provider,layer,observation))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS completions(
+            provider TEXT, layer TEXT, observation TEXT, symbol TEXT, completed REAL,
+            PRIMARY KEY(provider,layer,observation))""")
+        db.execute("CREATE INDEX IF NOT EXISTS completed_at ON completions(completed)")
         now = time.time()
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -135,6 +139,10 @@ def vote(root, journal, name, model, layer, obs, message, labels, identities, pr
         except Exception:
             pass  # Never persist raw response, HTTP details or secrets.
         with db:
+            finished = time.time()
+            if layer=="L3" and status=="valid" and finished>=now and finished<=obs.origin+120:
+                db.execute("INSERT INTO completions VALUES(?,?,?,?,?)",
+                           (name,layer,obs.id,obs.symbol,finished))
             db.execute("""UPDATE votes SET status=?,vote=?,elapsed=?,tokens=?
                 WHERE provider=? AND layer=? AND observation=?""",
                 (status,choice,time.time()-now,tokens,name,layer,obs.id))

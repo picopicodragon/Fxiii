@@ -71,6 +71,8 @@ def request(snapshot, rows, now, reason):
                 calendar=snapshot["calendar"],releases=snapshot["releases"],
                 instructions="公表済み資料だけで9通貨の7日以内の強弱、反証、リスクを分析。"
                 "金融政策、金利差、景気、心理、地政学、予想との差と重要度を根拠の範囲で解釈。"
+                "公表予定は推定時刻。既に織り込まれた部分を除く今後の圧力をh4で示し、"
+                "大変動と反転の可能性を分け、裏付けが乏しければ確信度を下げる。"
                 "基本・代替シナリオを各1件、影響と持続期間、反証条件を簡潔に明記。"
                 "新たな転換材料は前回声明との差、市場予想・織り込み、持続性を区別し、"
                 "根拠があればpivot、h4、h4_reversal、最新引用公表からのdelay_minとduration_minを優先。"
@@ -163,6 +165,7 @@ def refresh(runtime, provider):
         clean,rejected = isolate(raw,payload)
         require(0<=finished-now<=120 and not runtime.journal.emergency(),"stale_macro")
         record = dict(as_of=now,at=finished,valid_until=finished+7200,model=provider.settings.model,
+                      estimated_jpy=getattr(usage,"estimated_jpy",None),
                       keys=[r["key"] for r in rows[:len(payload["headlines"])]],
                       inputs=payload,assessment=clean)
         if rejected:
@@ -242,5 +245,5 @@ def validate_record(record):
     require(numeric==("prompt_version" in record),"projection_missing")
     validate_macro(assessment,record["inputs"],legacy="scenarios" not in assessment,numeric=numeric)
     if numeric:
-        require(record["prompt_version"] in (2,fund.PROMPT) and set(record["numeric_legs"])==set(CURRENCIES),
+        require(record["prompt_version"] in (2,3,fund.PROMPT) and set(record["numeric_legs"])==set(CURRENCIES),
                 "projection_version")

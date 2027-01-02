@@ -1,6 +1,6 @@
 """Uncalibrated first-change hypotheses for the non-trading H4 observer."""
 from math import log, tanh
-from statistics import median
+from statistics import median, pstdev
 
 from . import fundamentals as fund
 from .contracts import finite, require
@@ -48,7 +48,8 @@ def market(frame, now):
         pressure = .5*pressure + .3*ema + .2*tanh(band)
         expansion = .5*expansion + .25*min(1,abs(band)) + .25*min(1,m["atr_ratio"]/1.5)
     return dict(origin=origin, state=state, scale_bp=scale, volume=volume, width=width,
-                pressure=pressure, expansion=expansion, metrics=bool(m))
+                pressure=pressure, expansion=expansion, metrics=bool(m),
+                sigma_bp=pstdev(moves), last_move_bp=moves[-1])
 
 
 def interpretation(m, symbol, now):
@@ -76,17 +77,18 @@ def interpretation(m, symbol, now):
         shift = max(abs(x["stance_change"] or 0), min(1, abs(x["delta"] or 0)))
         pressure = x["h4"] if x["h4"] is not None else fund.signal(x)
         legs[currency] = dict(start=start, end=end, strength=confidence, published=when,
+                              confidence=x["confidence"], received=x["received"],
                               half_life=60*(x["half_life_min"] or 240),
                               shock=max(risk,shift), pressure=pressure)
     if legs:
-        return dict(id=m["id"], model=m["model_id"], prompt=m["prompt"], at=m["at"],
+        return dict(id=m["id"], model=m["model_id"], prompt=m["prompt"], at=m["at"], as_of=m["as_of"],
                     valid_until=m["valid_until"], legs=legs)
 
 
 def economics(snapshot, symbol, now):
-    # The only existing calendar is BLS. A schedule is never a release.
+    from .central_bank import CURRENCY
     scheduled = sorted({v["scheduled"] for v in snapshot.get("calendar") or []
-                        if "USD" in symbol and v["source"] == "BLS"
+                        if CURRENCY.get(v["source"]) in (symbol[:3],symbol[3:])
                         and v["observed"] <= now < v["scheduled"] <= now+6*STEP})
     releases = []
     for v in snapshot.get("releases", []):
@@ -118,7 +120,7 @@ def forecast(symbol, market, now, *, charts=True, ai=None, data=None, tf=None):
     survivors = 1.
     first, destinations = [], dict.fromkeys(STATES,0.)
     initial = market["pressure"] if charts else 0.
-    pressures, risks, contributions = [], [], []
+    pressures, risks, contributions, onset = [], [], [], []
     for i in range(1,7):
         end = market["origin"] + i*STEP
         start = max(now,end-STEP)
@@ -153,11 +155,16 @@ def forecast(symbol, market, now, *, charts=True, ai=None, data=None, tf=None):
         weights = dict(impulse=.4+abs(pressure), active=.3+activity+2*risk,
                        trend=.4+max(0,initial*bias)+abs(pressure), quiet=1.4-activity)
         weights[state] = 0.
+        onset.append(mass*weights["active"]/sum(weights.values()))
         for label, weight in weights.items():
             destinations[label] += mass*weight/sum(weights.values())
     destinations[state] = survivors
     bins = [first[0],sum(first[1:3]),sum(first[3:]),survivors]
+    # Freeze additional hypotheses at issue time. A transition to active is
+    # different from staying active. No probabilities here grant execution.
     return dict(first=first, unchanged=survivors, destination=destinations,
+                onset=onset, shock_score=max(risks),
+                pressure_path=pressures,
                 drivers=contributions,
                 window=("next","2-3","4-6","none")[bins.index(max(bins))],
                 change=[sum(first[:n]) for n in WINDOWS], expected_bars=sum(
