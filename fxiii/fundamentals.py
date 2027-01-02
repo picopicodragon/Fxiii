@@ -7,7 +7,7 @@ from .derived.universe import CURRENCIES
 from .journal import canonical
 
 VERSION = 1
-PROMPT = 2
+PROMPT = 3
 TF = ("m15","h1","h4","d1","w1")
 SIGNED = ("policy","tightening","stance_change","policy_gap","growth","growth_delta","inflation",
           "jobs","consumption","trade","fiscal","risk_on","expectations","spillover","pressure",*TF)
@@ -28,7 +28,7 @@ GUIDE = (" scoresは根拠のある項目のみ key:整数 の文字列配列。
          "符号付-100～100（正は強い・増加・タカ派・通貨上昇） "+",".join(SIGNED)+
          "。0～100 "+",".join(UNIT)+"。時間は分 "+",".join(MINUTES)+
          "。m15,h1,h4,d1,w1 は各期間の方向圧力。h4とpressure、重要度、リスク優先。"
-         "各通貨最大10項目。推定確率は未較正。根拠のない埋め合わせ禁止。")
+         "各通貨最大5項目。推定確率は未較正。根拠のない埋め合わせ禁止。")
 
 
 def parse(scores):

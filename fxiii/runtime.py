@@ -17,7 +17,7 @@ from .derived.registry import placement
 from .derived import volume, relative
 from .market_feed import collect,default_root,expected_session
 from .selection import run as select, AISelector, candidates_from_ledger
-from . import layer_one, layer_two, layer_three, public_macro, fundamentals
+from . import layer_one, layer_two, layer_three, public_macro, fundamentals, turn_watch
 
 # Fixed diversified starting anchors, not a ranking and no activation of any trade.
 # Only a bounded subset is registered in the new prospective ledger.
@@ -233,6 +233,12 @@ class Runtime:
                 if finite(atr) and atr>0:
                     result=self.ledger.capture_derived(evidence,anchors,now,atr)
                     evaluations.update(x["status"] for x in result["evaluations"])
+        transition = {"status":"inactive","dispatch":False}
+        if feed["expected_session"] == "open" and not self.journal.emergency():
+            try:
+                transition = turn_watch.capture(self, claimed, clock(), cloud_provider is not None)
+            except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, IndexError, ArithmeticError) as exc:
+                transition = {"status":"unavailable","error":type(exc).__name__,"dispatch":False}
         ai_symbol = None
         triggers = {}
         if feed["expected_session"] == "open" and not self.journal.emergency():
@@ -324,7 +330,7 @@ class Runtime:
                 "fundamental":{"sources":self.macro.health(),"status":self.macro_health,"valid_until":current["valid_until"] if current else None,
                                "fetch_enabled":public_macro.approved(self.root,"fetch_public_feeds"),
                                "analysis_enabled":public_macro.approved(self.root,"openai_analysis")},
-                "abstention":study,"tick_volume":stats,
+                "abstention":study,"tick_volume":stats,"transition":transition,
                 "registered_anchor_count":len(registered),"quotes_recorded":quote_count,"research_evaluations":dict(evaluations),
                 "forecast_counts":dict(forecast_counts),"currency":snapshot,
                 "claimed":len(claimed),"invalid_observations":expired,
